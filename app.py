@@ -16,6 +16,11 @@ Motor 100% determinístico (regex + regras de substring). Sem IA, sem APIs, sem 
   "Valor fixo = NULO" no leiaute. Por isso o .zip separa os lançamentos em partes: duas contas, só débito
   (sem a coluna CONTA_CRED) e só crédito (sem a coluna CONTA_DEB), com o passo a passo e os scripts do leiaute.
 - Tipos: 1 Folha mensal | 2 Empresa | 3 Férias | 4 Rescisão | 5 Prov. Férias | 6 Prov. 13 | 10 Outras Informações
+- Cadastro de rubricas: de preferência o relatório de Rubricas do eSocial em planilha (.xls/.xlsx, ou TXT separado
+  por tabulação), lido pela posição das colunas. A natureza da rubrica (Tabela 03) e as incidências de INSS/IRRF
+  definem a conta quando são específicas; a descrição decide a competência (férias, 13º, rescisão) e os casos de
+  natureza genérica ou ausente. Natureza e descrição divergentes vão para "Revisar" com as duas indicações.
+  O cadastro geral de rubricas (PDF/TXT/planilha) continua aceito, só sem a natureza.
 - Dois modos:
     * Pendências: lê o relatório "Rubricas/Itens não configurados"
     * Todos os eventos cadastrados: usa só o Cadastro geral de rubricas + Plano de contas
@@ -34,7 +39,7 @@ Motor 100% determinístico (regex + regras de substring). Sem IA, sem APIs, sem 
 
 Executar:
     pip install -r requirements.txt
-    streamlit run app_v9.py
+    streamlit run app_v10.py
 """
 import csv
 import datetime as dt
@@ -810,7 +815,17 @@ ALVOS = {
         (["IMPOSTO DE RENDA", "COMPENSAR"], []), (["IMPOSTO DE RENDA", "RECUPERAR"], []),
         (["IR", "COMPENSAR"], []), (["IR", "RECUPERAR"], [])]),
     "PIS_COMP": (AT, "PIS a Compensar", [(["PIS", "COMPENSAR"], []), (["PIS", "RECUPERAR"], [])]),
+    # ---- Auxílios e serviços de autônomo: só pela natureza eSocial (14xx/16xx/18xx e 3501), sem regra na descrição
+    "OUTROS_BENEF": (G, "Outros Auxílios e Benefícios", [
+        (["AUXILIO*"], ["DOENCA", "MATERN*", "FAMILIA", "ALIMENTAC*", "REFEIC*", "TRANSPORTE*", "PAGAR", "RECOLHER"]),
+        (["AJUDA*", "CUSTO*"], ["PAGAR"]), (["CRECHE*"], []), (["REEMBOLSO*"], ["PAGAR", "RECEBER"]),
+        (["RESSARCIMENTO*"], ["PAGAR", "RECEBER"]), (["DIARIA*"], ["PAGAR"]),
+        (["BENEFICIO*"], ["PAGAR", "PREVIDENCIA*"])]),
     # ---- Resultado (todas as raízes de custos/despesas) e receita
+    "SERV_PF": (RS, "Serviços de Autônomos (Pessoa Física)", [
+        (["SERVICO*", "PESSOA FISICA"], []), (["SERVICO*", "PF"], []),
+        (["SERVICO*", "AUTONOM*"], ["INSS", "IRRF", "ISS", "RECOLHER", "PAGAR", "RETID*"]),
+        (["AUTONOM*"], ["INSS", "IRRF", "ISS", "RECOLHER", "PAGAR", "RETID*"])]),
     "SIND_PAT": (RS, "Contribuição Sindical Patronal (despesa)", [(["SINDICA*", "PATRONAL"], [])]),
     "TAXAS_DIV": (RS, "Taxas Diversas", [(["TAXAS DIVERSAS"], []), (["TAXAS", "CONTRIBUIC*"], [])]),
     "CPRB_DED": (RR, "(-) INSS Receita Bruta (CPRB)", [
@@ -828,7 +843,7 @@ TERMOS_GRUPO_FOLHA = ("SALARIO*", "ORDENADO*", "TRABALHIST*", "PREVIDENCIARI*", 
                       "FOLHA*", "EMPREGADO*", "FUNCIONARIO*", "COLABORADOR*")
 # Benefícios e comissões costumam ficar em outro grupo de despesa: sem conta no grupo do separador,
 # procura em todo o resultado antes de cair em Salários.
-FORA_DO_GRUPO = {"BOLSA", "ASSIST", "VT", "ALIM", "SEGURO", "TREIN", "COMISSOES"}
+FORA_DO_GRUPO = {"BOLSA", "ASSIST", "VT", "ALIM", "SEGURO", "TREIN", "COMISSOES", "OUTROS_BENEF"}
 
 # Plano referencial da RFB (ECF) da coluna "Classificação ECF" do plano exportado da Domínio: é nacional e vale
 # para qualquer plano de contas mapeado. Os códigos mudam conforme o referencial (Geral × Imunes/Isentas), por
@@ -1110,6 +1125,8 @@ def extrair_linhas(dados: bytes, nome: str):
             for p in pdf.pages:
                 linhas.extend((p.extract_text() or "").splitlines())
         return linhas
+    if dados[:2] in (b"\xff\xfe", b"\xfe\xff"):          # "Texto Unicode" do Excel
+        return dados.decode("utf-16").splitlines()
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
         try:
             return dados.decode(enc).splitlines()
@@ -1123,6 +1140,15 @@ def extrair_linhas(dados: bytes, nome: str):
 RE_TIPO_RUB = r"(Provento|Desconto|Informativa|Informat|Inf\.\s*ded)"
 RE_RUB = re.compile(r"^\s*(\d{1,5})\s+(.+)" + RE_TIPO_RUB)
 RE_RUB_SEM_DESC = re.compile(r"^\s*(\d{1,5})\s*()" + RE_TIPO_RUB)
+# Relatório de Rubricas do eSocial em texto/PDF: depois do Tipo vem a natureza (4 dígitos) ou, sem natureza, a
+# incidência de IRRF (1 a 3 dígitos). O Tipo é a PRIMEIRA ocorrência seguida de "código - ": a natureza pode ter
+# "Desconto"/"Provento" no texto ("9216 - Desconto de vale transporte")
+RE_RUB_ESOCIAL = re.compile(r"^\s*(\d{1,5})\s+(.*?)\s*" + RE_TIPO_RUB + r"\w*\s*(?:(\d{4})|\d{1,3})\s*-\s")
+# Planilha: colunas pelo título (normalizado) da linha de cabeçalho
+COLS_CADASTRO = {"codigo": ("COD", "CODIGO"), "descricao": ("DESCRICAO",), "tipo": ("TIPO",),
+                 "natureza": ("NATUREZA",), "irrf": ("INCIDENCIA IRRF",), "inss": ("INCIDENCIA INSS", "INCIDENCIA CP"),
+                 "fgts": ("INCIDENCIA FGTS",), "pis": ("INCIDENCIA PIS",)}
+RE_COD_CELULA = re.compile(r"^\s*(\d+)\s*(?:-|$)")
 
 
 def _casa_rubrica(linha):
@@ -1137,17 +1163,114 @@ def _tipo_cad(t):
     return "Informativa"
 
 
+def _celula(v) -> str:
+    s = txt_cel(v)
+    return s[:-2] if re.fullmatch(r"\d+\.0", s) else s
+
+
+def _tabela_cadastro(dados: bytes, nome: str):
+    """Relatório de rubricas em planilha (.xls/.xlsx) ou TXT separado por tabulação, sem cabeçalho;
+    None para PDF e texto sem colunas (lidos linha a linha)."""
+    n = nome.lower()
+    if n.endswith((".xls", ".xlsx")):
+        try:
+            return pd.read_excel(io.BytesIO(dados), dtype=str, header=None)
+        except Exception as erro:
+            if not n.endswith(".xls"):
+                raise
+            try:
+                return _ler_xls_tolerante(dados)
+            except Exception:
+                raise ValueError(f"{erro} — abra o arquivo no Excel e salve como .xlsx") from erro
+    if n.endswith(".pdf"):
+        return None
+    linhas = extrair_linhas(dados, nome)
+    if sum("\t" in l for l in linhas) < 5:
+        return None
+    rows = [l.split("\t") for l in linhas]
+    larg = max(len(r) for r in rows)
+    return pd.DataFrame([r + [None] * (larg - len(r)) for r in rows])
+
+
+def _codigo_celula(txt) -> str:
+    """'11 - Base Mensal' -> '11'"""
+    m = RE_COD_CELULA.match(txt or "")
+    return m.group(1) if m else ""
+
+
+def _rubrica(desc, tipo, natureza=None, nat_desc="", irrf="", inss="", fgts="", pis=""):
+    return {"descricao": desc, "desc_norm": norm(desc), "tipo": _tipo_cad(tipo), "natureza": natureza,
+            "nat_desc": nat_desc, "inc_irrf": irrf, "inc_inss": inss, "inc_fgts": fgts, "inc_pis": pis}
+
+
+def _cadastro_por_colunas(tab: pd.DataFrame):
+    """(cabeçalho, cadastro) lido pela posição dos títulos Cód./Descrição/Tipo (e Natureza/Incidências, no relatório
+    do eSocial); None se não achar a linha de títulos. O valor de cada coluna é a 1ª célula preenchida entre o
+    título dela e o título seguinte (a exportação do relatório deixa colunas vazias entre os campos)."""
+    vals = [[_celula(v) for v in row] for row in tab.itertuples(index=False)]
+    hdr, pos = None, {}
+    for i, row in enumerate(vals[:80]):
+        nr = [norm(v) for v in row]
+        achou = {}
+        for campo, nomes in COLS_CADASTRO.items():
+            j = next((j for j, v in enumerate(nr) if v and any(v == x or v.startswith(x + " ") for x in nomes)), None)
+            if j is not None:
+                achou[campo] = j
+        if {"codigo", "descricao", "tipo"} <= set(achou):
+            hdr, pos = i, achou
+            break
+    if hdr is None:
+        return None
+    titulos = [j for j, v in enumerate(vals[hdr]) if v]
+    fim = max(len(r) for r in vals)
+    faixa = {c: (j, next((t for t in titulos if t > j), fim)) for c, j in pos.items()}
+    cab = next((re.split(r"P[áa]gina", " ".join(v for v in r if v), flags=re.I)[0].strip()
+                for r in vals if any(r)), "")
+    cad = {}
+    for row in vals[hdr + 1:]:
+        def cel(c):
+            if c not in faixa:
+                return ""
+            a, b = faixa[c]
+            return next((row[j] for j in range(a, min(b, len(row))) if row[j]), "")
+        cod, tipo = cel("codigo"), cel("tipo")
+        if not cod.isdigit() or not re.match(RE_TIPO_RUB, tipo) or int(cod) in cad:
+            continue
+        nat_desc = cel("natureza")
+        nat = _codigo_celula(nat_desc)
+        cad[int(cod)] = _rubrica(cel("descricao"), tipo, int(nat) if len(nat) == 4 else None, nat_desc,
+                                 *(_codigo_celula(cel(c)) for c in ("irrf", "inss", "fgts", "pis")))
+    return cab, cad
+
+
 @st.cache_data(show_spinner=False)
 def parse_cadastro(dados: bytes, nome: str):
+    """(cabeçalho, {código: rubrica}). Planilha/TXT com colunas: pela posição dos títulos. PDF/texto: linha a linha
+    (do relatório do eSocial em PDF sai a natureza, mas não as incidências)."""
+    tab = _tabela_cadastro(dados, nome)
+    if tab is not None:
+        res = _cadastro_por_colunas(tab)
+        if res is not None:
+            return res
+        if nome.lower().endswith((".xls", ".xlsx")):
+            raise ValueError("títulos 'Cód. / Descrição / Tipo' não encontrados na planilha do cadastro de rubricas")
     linhas = extrair_linhas(dados, nome)
     cab = next((re.split(r"P[áa]gina", l, flags=re.I)[0].strip() for l in linhas if l.strip()), "")
     cad = {}
     for l in linhas:
-        m = _casa_rubrica(l)
+        m = RE_RUB_ESOCIAL.match(l)
+        nat = m.group(4) if m else None
+        m = m or _casa_rubrica(l)
         if m and int(m.group(1)) not in cad:
-            desc = m.group(2).strip()
-            cad[int(m.group(1))] = {"descricao": desc, "desc_norm": norm(desc), "tipo": _tipo_cad(m.group(3))}
+            cad[int(m.group(1))] = _rubrica(m.group(2).strip(), m.group(3), int(nat) if nat else None, nat or "")
     return cab, cad
+
+
+def _linhas_do_cadastro(dados: bytes, nome: str):
+    tab = _tabela_cadastro(dados, nome)
+    if tab is None:
+        return extrair_linhas(dados, nome)
+    return [" ".join(c for c in (_celula(v) for v in row) if c) for row in tab.itertuples(index=False)]
 
 
 RE_EMPRESA = re.compile(r"^\s*Empresa\s*:\s*(\d+)\s*-\s*(.+)$", re.I)
@@ -1198,7 +1321,7 @@ RE_CAB_EMP = re.compile(r"^\s*(?:Empresa\s*:\s*)?(\d{1,6})\s*-\s*(.+?)\s*$", re.
 @st.cache_data(show_spinner=False)
 def empresa_do_cadastro(dados: bytes, nome: str):
     """Código e nome da empresa lidos do cabeçalho do cadastro geral de rubricas."""
-    linhas = [l for l in extrair_linhas(dados, nome) if l.strip()]
+    linhas = [l for l in _linhas_do_cadastro(dados, nome) if l.strip()]
     for l in linhas[:15]:
         t = re.split(r"P[áa]gina", l, flags=re.I)[0].strip()
         if _casa_rubrica(t):                       # já chegou nas rubricas
@@ -1473,6 +1596,133 @@ def classificar_informativa(d, tipo, baixa_prov=False):
     if tem(d, "A MAIOR") or tipo == "Inf. dedutora":
         return ["FGTS_REC"], dre, f"Estorno de FGTS a maior ({obs})", True
     return dre, ["FGTS_REC"], obs, False
+
+
+# ---- Natureza da rubrica no eSocial (Tabela 03) e incidências (relatório de Rubricas do eSocial)
+# Natureza específica: (naturezas, contas que ela aceita, contas quando a descrição indica outra coisa)
+NAT_ESPECIFICAS = [
+    ((1003, 1004), ("HE",), ("HE", "SALARIOS")),
+    ((1015, 1016, 1017, 1023, 1024), ("FERIAS", "P_PROV_FER"), ("FERIAS", "SALARIOS")),
+    ((1040,), ("SALARIOS",), ("SALARIOS",)),                                   # licença-prêmio gozada
+    ((1041,), ("INDENIZ",), ("INDENIZ", "SALARIOS")),                          # licença-prêmio indenizada
+    ((1207,), ("COMISSOES", "PREMIOS"), ("COMISSOES", "PREMIOS", "SALARIOS")),
+    ((1210, 1211, 1213, 1300, 2501), ("PREMIOS",), ("PREMIOS", "SALARIOS")),
+    ((1350, 1352), ("BOLSA",), ("BOLSA", "SALARIOS")),
+    ((1409,), ("BENEF_INSS",), ("BENEF_INSS",)),
+    ((1406, 1407, 1411, 1603, 1619, 1620, 1621, 1629, 1650, 1899), ("OUTROS_BENEF", "TREIN"),
+     ("OUTROS_BENEF", "SALARIOS")),
+    ((1801, 1806, 1807, 1808, 1809, 9241, 9242, 9243, 9244), ("ALIM",), ("ALIM",)),
+    ((1810, 9216), ("VT",), ("VT",)),
+    ((3501,), ("SERV_PF",), ("SERV_PF", "SALARIOS")),
+    ((3508,), ("PRO_LABORE",), ("PRO_LABORE", "SALARIOS")),
+    ((5001, 5005, 6002), ("DECIMO", "P_PROV_13"), ("DECIMO", "SALARIOS")),
+    ((5504, 9214), ("ADIANT_13",), ("ADIANT_13", "ADIANT_SAL")),
+    ((5501, 9200, 2930, 2999), ("ADIANT_SAL", "ADIANT_13", "ADIANT_FER"), ("ADIANT_SAL",)),
+    ((6001,), ("INDENIZ", "DECIMO"), ("INDENIZ", "DECIMO")),
+    ((6004, 6006, 6007), ("FERIAS", "INDENIZ", "P_PROV_FER"), ("FERIAS", "INDENIZ")),
+    ((6003, 6101, 6102, 6104, 6106, 6107, 6119, 6129, 6901, 6904), ("INDENIZ",), ("INDENIZ", "SALARIOS")),
+    ((9201,), ("INSS_REC",), ("INSS_REC",)),
+    ((9203,), ("IRRF_REC",), ("IRRF_REC",)),
+    ((9213,), ("PENSAO",), ("PENSAO",)),
+    ((9219,), ("ASSIST",), ("ASSIST",)),
+    ((9250,), ("SEGURO", "ASSIST"), ("SEGURO", "ASSIST")),
+    ((9253, 9254, 9255), ("EMPREST",), ("EMPREST",)),
+    ((9230, 9231, 9232, 9233), ("SIND_REC", "REPASSES"), ("SIND_REC",)),
+    ((9258,), ("ASSIST", "REPASSES", "ALIM", "VT", "SEGURO"), ("REPASSES",)),
+    ((9221,), ("ADIANT_FER", "FERIAS", "P_PROV_FER"), ("ADIANT_FER", "ADIANT_SAL")),
+]
+NAT_REGRAS = {n: (set(aceitas), list(padrao)) for nats, aceitas, padrao in NAT_ESPECIFICAS for n in nats}
+# Natureza salarial genérica: confirma Salários, mas a descrição decide quando indica outra conta (o adicional do
+# dirigente sindical sobre férias tem a natureza 1230 e é custo de férias)
+NAT_SALARIAIS = {1000, 1009, 1011, 1012, 1050, 1099, 1202, 1203, 1205, 1206, 1209, 1225, 1230, 1299, 6000, 9209, 9210}
+# Verba informativa ou paga pelo INSS (auxílio-doença, serviço militar, maternidade paga pela Previdência)
+NAT_INFORMATIVAS = {9905, 9908, 9910, 9911, 9930, 9931, 9932, 9933, 9939, 9989}
+# Contas do mecanismo de pagamento (adiantamento, troco, líquido): valem com qualquer natureza
+MECANICAS = {"ADIANT_SAL", "ADIANT_13", "ADIANT_FER", "SAL_PAGAR", "PROLAB_PAGAR", "RESC_PAGAR", "FER_PAGAR"}
+INC_MAT_REEMBOLSO = {"21", "22"}            # INSS: salário-maternidade pago pela empresa e deduzido na guia
+INC_MAT_EMPRESA = {"11", "12", "15", "16"}  # INSS: prorrogação (Empresa Cidadã / IN 2.185), custo da empresa
+INC_INSS_RETIDO = {"31", "32", "34", "35"}  # INSS descontado do segurado (e SEST/SENAT)
+INC_IRRF_RETIDO = {"31", "32", "33", "34", "35"}
+
+
+def regra_natureza(reg):
+    """(contas aceitas, contas padrão, a natureza decide?) ou None quando a natureza não ajuda."""
+    nat = reg.get("natureza") if reg else None
+    if not nat:
+        return None
+    if nat in (4050, 4051):
+        inc = reg.get("inc_inss", "")
+        if inc in INC_MAT_REEMBOLSO:
+            return {"BENEF_INSS"}, ["BENEF_INSS"], True
+        if inc in INC_MAT_EMPRESA:
+            return (({"SALARIOS"}, ["SALARIOS"], True) if nat == 4050
+                    else ({"DECIMO", "P_PROV_13", "SALARIOS"}, ["DECIMO", "SALARIOS"], True))
+        return None
+    if nat in NAT_REGRAS:
+        aceitas, padrao = NAT_REGRAS[nat]
+        return aceitas, padrao, True
+    if nat in NAT_SALARIAIS:
+        return {"SALARIOS"}, ["SALARIOS"], False
+    return None
+
+
+def _retencao_confirmada(reg, alvo):
+    """A rubrica que a descrição mandou para INSS/IRRF a Recolher é mesmo o imposto descontado do empregado?"""
+    if alvo == "INSS_REC":
+        inc, retido, nat_ret = reg.get("inc_inss", ""), INC_INSS_RETIDO, 9201
+    else:
+        inc, retido, nat_ret = reg.get("inc_irrf", ""), INC_IRRF_RETIDO, 9203
+    nat = reg.get("natureza")
+    if inc:
+        return inc in retido or nat == nat_ret
+    return nat == nat_ret or not (nat in NAT_INFORMATIVAS or nat in (4050, 4051) or nat in NAT_REGRAS)
+
+
+def aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov):
+    """Confere a conta indicada pela descrição com a natureza eSocial da rubrica (proventos e descontos).
+    Natureza específica que diverge da descrição define a conta e manda para revisão. Retorna (deb, cred, obs, rev)."""
+    if not reg or not reg.get("natureza") or tipo not in ("Provento", "Desconto"):
+        return deb, cred, obs, rev
+    nat = reg["natureza"]
+    rot = f"natureza eSocial {cortar(txt_cel(reg.get('nat_desc')) or str(nat), 60)}"
+    lado = deb if tipo == "Provento" else cred
+    atual = lado[0] if lado else ""
+    if atual in ("EMPREST", "PENSAO", "SIND_REC", "REPASSES") and tem(d, "ESTORNO*", "DEV", "DEVOLUC*", "RESTITUI*"):
+        return deb, cred, obs, rev           # estorno/devolução do desconto: volta para a conta do desconto
+    def troca(novo, msg):
+        novo = list(novo)
+        if baixa_prov and novo[0] in ("FERIAS", "DECIMO") and not (tem(d, "1 12") and tem(d, "INDENIZ*")):
+            novo = ["P_PROV_FER" if novo[0] == "FERIAS" else "P_PROV_13"] + novo
+        if tipo == "Provento":
+            return novo, (cred or passivo_secao(d)), msg, True
+        return (deb or passivo_secao(d)), novo, msg, True
+
+    restituicao = tipo == "Provento" and tem(d, "A MAIOR", "DEVOL*", "RESTITUI*")
+    if atual in ("INSS_REC", "IRRF_REC") and not restituicao and not _retencao_confirmada(reg, atual):
+        regra = regra_natureza(reg)
+        novo = (["BENEF_INSS"] if nat in (9930, 9931) else regra[1] if regra and regra[1][0] != atual
+                else ["SALARIOS"])
+        inc = reg.get("inc_inss" if atual == "INSS_REC" else "inc_irrf", "")
+        return troca(novo, f"Conta pela {rot}: a descrição cita {'INSS' if atual == 'INSS_REC' else 'IRRF'}, mas "
+                           + (f"a incidência {inc} mostra que " if inc else "")
+                           + "não é o imposto descontado do empregado — confirme")
+    if nat in NAT_INFORMATIVAS:
+        return deb, cred, (f"{obs} | " if obs else "") + f"{rot}: verba informativa ou paga pelo INSS, não é custo da " \
+                                                         "empresa — confirme se entra no líquido", True
+    regra = regra_natureza(reg)
+    if not regra:
+        return deb, cred, obs, rev
+    aceitas, padrao, decide = regra
+    if atual in aceitas or atual in MECANICAS:
+        if rev and obs.startswith(("Sem regra específica", "Desconto de natureza salarial")):
+            return deb, cred, f"Confirmado pela {rot}", False
+        return deb, cred, obs, rev
+    if not decide:
+        return deb, cred, obs, rev
+    if atual in ("FERIAS", "DECIMO", "P_PROV_FER", "P_PROV_13") and padrao[0] in ("PREMIOS", "COMISSOES", "HE", "SALARIOS"):
+        return deb, cred, obs, rev           # a competência (férias/13º) vem da descrição
+    pela_desc = f"pela descrição seria {ALVOS[atual][1]}" if atual in ALVOS else "sem regra pela descrição"
+    return troca(padrao, f"Conta pela {rot} ({pela_desc}) — confirme")
 
 
 def classificar_provisao(d, secao):
@@ -2026,7 +2276,11 @@ with st.sidebar:
         f_pend = None
         if not modo_cad:
             f_pend = st.file_uploader("1. Rubricas/Itens não configurados (relatório da Domínio)", type=["pdf", "txt"])
-        f_cad = st.file_uploader("2. Cadastro geral de rubricas", type=["pdf", "txt"])
+        f_cad = st.file_uploader("2. Cadastro de rubricas (de preferência o relatório de Rubricas do eSocial)",
+                                 type=["xls", "xlsx", "pdf", "txt"],
+                                 help="O relatório de Rubricas do eSocial em planilha (.xls) traz a natureza da rubrica e "
+                                      "as incidências de INSS/IRRF, que deixam a classificação mais precisa. O cadastro "
+                                      "geral de rubricas (PDF/TXT) também serve, mas só com a descrição.")
         f_plano = st.file_uploader("3. Plano de contas da empresa", type=["xlsx", "xls", "csv", "txt"])
 
         tipos_cad, seps_cad = [], ""
@@ -2240,6 +2494,14 @@ if not raizes["ATIVO"]:
 m1, m2, m3, m4 = st.columns(4)
 m1.metric("Eventos no lote" if modo_cad else "Itens pendentes", len(itens))
 m2.metric("Rubricas no cadastro", len(cad))
+n_nat = sum(1 for r in cad.values() if r.get("natureza"))
+if cad and n_nat:
+    st.caption(f"Natureza do eSocial lida em {n_nat} de {len(cad)} rubricas do cadastro"
+               + (", com as incidências de INSS/IRRF" if any(r.get("inc_inss") for r in cad.values()) else "")
+               + ": a natureza específica define a conta; a descrição decide a competência e os casos genéricos.")
+elif cad:
+    st.info("ℹ️ O cadastro enviado não traz a natureza do eSocial: a classificação usa só a descrição. Para uma "
+            "leitura mais precisa, envie o relatório de Rubricas do eSocial em .xls.")
 m3.metric("Contas no plano", len(plano))
 m4.metric("Empresa", f'{cod_empresa} - {cab["nome"][:25]}' if cod_empresa == cod_lido else (cod_empresa or "—"))
 if modo_cad:
@@ -2316,7 +2578,7 @@ regras = []
 for it in itens:
     d, sec = norm(it["descricao"]), it["secao"]
     k = it["sep_cod"] or SEP_SEM
-    prefixo, nat = mapa_grupos[k], None
+    prefixo, nat, reg = mapa_grupos[k], None, None
     if sec == "Empresa":
         tipo = "Item (Empresa)"
         deb, cred, obs, rev, origem, nat = classificar_item_empresa(it["codigo"], d, baixa_prov, filant)
@@ -2328,6 +2590,7 @@ for it in itens:
         deb, cred, obs, rev = classificar_provisao(d, sec)
     else:
         tipo, origem = tipo_rubrica(it["codigo"], d, cad)
+        reg = cad.get(it["codigo"]) if origem == "Cadastro" else None
         fgts_forcado = False
         if e_fgts(d) and tipo not in ("Informativa", "Inf. dedutora"):
             fgts_forcado, tipo_cad = True, tipo
@@ -2341,10 +2604,12 @@ for it in itens:
             deb, cred, obs, rev = classificar_desconto(d, baixa_prov)
         else:
             deb, cred, obs, rev = classificar_provento(d, baixa_prov)
+        deb, cred, obs, rev = aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov)
     if grupo_socio and (e_socio(d) or nat == "INSS_SOCIO" or (nat == "ISENCAO" and tem(d, "PRO LAB*"))):
         prefixo = grupo_socio
     regras.append(dict(it=it, d=d, sec=sec, k=k, prefixo=prefixo, tipo=tipo, origem=origem,
-                       deb=deb, cred=cred, obs=obs, rev=rev, nat=nat))
+                       deb=deb, cred=cred, obs=obs, rev=rev, nat=nat,
+                       natureza=txt_cel(reg.get("nat_desc")) if reg else ""))
 
 n_isencao_ign = sum(1 for r in regras if r["nat"] == "ISENCAO") if not filant else 0
 if any(TIPO_INTEGRACAO.get(i["secao"]) in (5, 6) for i in itens) and not baixa_prov:
@@ -2461,7 +2726,8 @@ for r in regras:
         "Separador": r["k"], "Nome do separador": it["sep_nome"] or NOME_PADRAO_SEM_SEPARADOR,
         "Grupo": r["prefixo"], "Código": it["codigo"], "Descrição": it["descricao"],
         "Descrição Lançamento": descricao_lancamento(it["codigo"], it["descricao"]),
-        "Tipo": r["tipo"], "Origem do tipo": r["origem"], "Débito": dc, "Desc. Débito": dd,
+        "Tipo": r["tipo"], "Origem do tipo": r["origem"], "Natureza eSocial": r["natureza"],
+        "Débito": dc, "Desc. Débito": dd,
         "Crédito": cc_, "Desc. Crédito": cd, "Conta Líquido": conta_liq,
         "Observação": " | ".join([r["obs"]] + alertas).strip(" |"),
         "Exportar": exportar_ok,
