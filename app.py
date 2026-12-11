@@ -663,20 +663,36 @@ def grupos_resultado(plano, raizes_res, pontuado):
                        and o["classif"] != g["classif"] for o in out)]
 
 
-def sugerir_grupo(nome_sep, cands):
-    if not cands:
-        return None
+def _departamento(nome_sep):
     n = norm(nome_sep)
     if tem(n, "VENDA*", "COMERCI*", "LOJA*", "MARKETING"):
-        chave = "VENDA*"
-    elif tem(n, "PRODU*", "FABRI*", "INDUSTR*", "OBRA*", "OPERAC*", "MANUTENC*"):
-        chave = "CUSTO*"
-    else:
-        chave = "ADMINISTRATIV*"
-    for i, g in enumerate(cands):
-        if tem(norm_conta(f"{g['caminho']} {g['descricao']}"), chave):
-            return i
-    return 0
+        return "VENDA*"
+    if tem(n, "PRODU*", "FABRI*", "INDUSTR*", "OBRA*", "OPERAC*", "MANUTENC*", "CUSTO*"):
+        return "CUSTO*"
+    if tem(n, "ADMINISTR*", "ESCRITORIO", "FINANCEIR*", "DIRETORIA", "GERAL"):
+        return "ADMINISTRATIV*"
+    return None
+
+
+def escolher_grupo(nome_sep, cands, pontos):
+    """(índice, certeza) do grupo de despesa: entre os grupos com conta de pessoal, o que combina com o nome
+    do separador (Vendas, Produção/Custos, Administrativo ou o próprio nome); sem isso, o que tem mais contas de
+    pessoal (empate: Administrativas). Certeza = sem empate na pontuação ou com o nome do separador batendo."""
+    if not cands:
+        return None, False
+    texto = [norm_conta(" ".join(g["caminho"].split(" > ")[1:] + [g["descricao"]])) for g in cands]
+    texto_raiz = [norm_conta(f"{g['caminho']} {g['descricao']}") for g in cands]
+    bons = [i for i, p in enumerate(pontos) if p] or list(range(len(cands)))
+    chave = _departamento(nome_sep) if nome_sep else None
+    palavras = {w for w in norm(nome_sep).split() if len(w) >= 4} if nome_sep else set()
+    for txt in (texto, texto_raiz):          # sem o nome da raiz ("Custos e Despesas") e, se nada casar, com ele
+        for casa in ((lambda i: tem(txt[i], chave)) if chave else None,
+                     (lambda i: bool(palavras & set(txt[i].split()))) if palavras else None):
+            achados = [i for i in bons if casa and casa(i)]
+            if achados:
+                return max(achados, key=lambda i: pontos[i]), True
+    ordem = sorted(bons, key=lambda i: (-pontos[i], not tem(texto[i], "ADMINISTRATIV*"), i))
+    return ordem[0], len(ordem) == 1 or pontos[ordem[1]] < pontos[ordem[0]]
 
 # =====================================================================
 # 3. ALVOS CONTÁBEIS (localizados por descrição; nada fixo ao plano)
@@ -1060,6 +1076,10 @@ class Resolvedor:
             self.cache[k] = res[:2] if res else None
             self.info[k] = {"como": res[2], "empate": res[3]} if res else {}
         return self.cache[k]
+
+    def pontos_grupo(self, grupo):
+        """Quantas contas de pessoal (salários, encargos, benefícios, provisões) o grupo tem."""
+        return sum(1 for a, v in ALVOS.items() if v[0] == G and self._buscar(a, (grupo,), False))
 
     def alerta(self, alvo, grupo):
         """Aviso para a conta sugerida (não definida pelo usuário) achada de forma fraca ou empatada com outra."""
@@ -2513,20 +2533,14 @@ if modo_cad:
 st.subheader("Passo 2 · Onde lançar a despesa da folha")
 usa_sep = any(i["sep_cod"] for i in itens)
 
+base_res = Resolvedor(plano, pontuado, raizes, {})
 cands = grupos_resultado(plano, raizes["RESULTADO"], pontuado)
+pontos = [base_res.pontos_grupo(g["classif"]) for g in cands]
 rotulos = [f"{g['classif']} — {g['descricao']}" + (f"  ({g['caminho']})" if g["caminho"] else "")
            for g in cands]
 rot2pref = {r: g["classif"] for r, g in zip(rotulos, cands)}
 pref2rot = {v: k for k, v in rot2pref.items()}
-if not cands:
-    st.warning("Nenhum grupo de resultado com conta de Salários foi detectado — informe a máscara manualmente.")
-
-if usa_sep:
-    tipos = sorted({i["sep_tipo"] for i in itens if i["sep_tipo"]})
-    st.success(f"Folha com separador ({', '.join(tipos)}).")
-else:
-    st.info("A folha não está dividida por centro de custo, filial ou serviço. "
-            "Escolha abaixo o grupo de despesa em que a folha inteira será lançada.")
+rot2pontos = dict(zip(rotulos, pontos))
 
 seps = {}
 for it in itens:
@@ -2535,9 +2549,10 @@ for it in itens:
 
 an_cla = plano.loc[plano["tipo"] == "A", "classificacao"].tolist()
 cfg_grupos = cfg.get("grupos", {})
-mapa_grupos = {}
+mapa_grupos, incerto = {}, False
 for k, nome in seps.items():
     gk, mk = f"g_{k}", f"m_{k}"
+    idx_auto, certo = escolher_grupo(nome if usa_sep else "", cands, pontos)
     if gk not in st.session_state or (st.session_state[gk] is not None and st.session_state[gk] not in rotulos):
         pc = cfg_grupos.get(k)
         if pc and pc in pref2rot:
@@ -2545,33 +2560,55 @@ for k, nome in seps.items():
         else:
             if pc:
                 st.session_state[mk] = pc
-            idx = sugerir_grupo(nome, cands) if usa_sep else None
-            st.session_state[gk] = rotulos[idx] if idx is not None else None
+            st.session_state[gk] = rotulos[idx_auto] if idx_auto is not None else None
     st.session_state.setdefault(mk, "")
-    c1, c2 = st.columns([3, 1])
-    escolha = c1.selectbox(f"Separador {k} — {nome}", rotulos, key=gk, index=None,
-                           placeholder="Escolha o grupo contábil")
-    c2.text_input("ou máscara manual", key=mk, placeholder="ex.: 4.2.01")
-    pref = norm_mascara(st.session_state[mk], pontuado) or (rot2pref.get(escolha, "") if escolha else "")
-    if pref and not any(sob(c, pref, pontuado) for c in an_cla):
-        c2.error("Máscara sem contas analíticas")
-    mapa_grupos[k] = pref
+    incerto |= (not certo and idx_auto is not None and not st.session_state[mk]
+                and st.session_state[gk] == rotulos[idx_auto])
+
+ph_grupos = st.container()
+grupo_socio = None
+with st.expander("Alterar o grupo de despesa" + (" — confirme a escolha automática" if incerto else ""),
+                 expanded=incerto or not cands):
+    if not cands:
+        st.warning("Nenhum grupo de resultado com conta de Salários foi detectado — informe a máscara manualmente.")
+    for k, nome in seps.items():
+        gk, mk = f"g_{k}", f"m_{k}"
+        c1, c2 = st.columns([3, 1])
+        escolha = c1.selectbox(f"Separador {k} — {nome}" if usa_sep else "Grupo de despesa da folha inteira",
+                               rotulos, key=gk, index=None, placeholder="Escolha o grupo contábil",
+                               format_func=lambda r: f"{r} · {rot2pontos.get(r, 0)} contas de pessoal")
+        c2.text_input("ou máscara manual", key=mk, placeholder="ex.: 4.2.01")
+        pref = norm_mascara(st.session_state[mk], pontuado) or (rot2pref.get(escolha, "") if escolha else "")
+        if pref and not any(sob(c, pref, pontuado) for c in an_cla):
+            c2.error("Máscara sem contas analíticas")
+        mapa_grupos[k] = pref
+    if socio_adm:
+        adm = next((g["classif"] for g in cands
+                    if tem(norm_conta(f"{g['caminho']} {g['descricao']}"), "ADMINISTRATIV*")), None)
+        op_socio = ["(mesmo grupo do separador)"] + rotulos
+        if st.session_state.get("w_grupo_socio") not in op_socio:
+            pc = cfg.get("grupo_socio")
+            st.session_state["w_grupo_socio"] = pref2rot.get(pc) or pref2rot.get(adm) or op_socio[0]
+        esc_socio = st.selectbox("Grupo do pró-labore e encargos do sócio", op_socio, key="w_grupo_socio", index=None)
+        grupo_socio = rot2pref.get(esc_socio)
+
+with ph_grupos:
+    for k, nome in seps.items():
+        pref = mapa_grupos[k]
+        if pref:
+            quem = f"Separador {k} — {nome}" if usa_sep else "Folha inteira"
+            st.markdown(f"{'⚠️' if incerto else '✅'} {quem}: **{pref2rot.get(pref) or pref + ' (máscara manual)'}** · "
+                        f"{base_res.pontos_grupo(pref)} contas de pessoal no grupo")
+    if grupo_socio:
+        st.markdown(f"✅ Pró-labore e encargos do sócio: **{pref2rot.get(grupo_socio, grupo_socio)}**")
+    st.caption("Escolhido automaticamente: o grupo de custos/despesas com mais contas de pessoal"
+               + (" e, com separador, o que combina com o nome dele (Vendas, Produção/Custos, Administrativo)"
+                  if usa_sep else "") + ". Para trocar, abra 'Alterar o grupo de despesa'.")
 
 if any(not v for v in mapa_grupos.values()):
-    st.info("Escolha o grupo de despesa acima para continuar.")
+    st.info("Escolha o grupo de despesa em 'Alterar o grupo de despesa' para continuar.")
     st.stop()
 desenhar_passos(ph_passos, 3)
-
-grupo_socio = None
-if socio_adm:
-    adm = next((g["classif"] for g in cands
-                if tem(norm_conta(f"{g['caminho']} {g['descricao']}"), "ADMINISTRATIV*")), None)
-    op_socio = ["(mesmo grupo do separador)"] + rotulos
-    if st.session_state.get("w_grupo_socio") not in op_socio:
-        pc = cfg.get("grupo_socio")
-        st.session_state["w_grupo_socio"] = pref2rot.get(pc) or pref2rot.get(adm) or op_socio[0]
-    esc_socio = st.selectbox("Grupo do pró-labore e encargos do sócio", op_socio, key="w_grupo_socio", index=None)
-    grupo_socio = rot2pref.get(esc_socio)
 
 # ---------- Classificação (regras) ----------
 regras = []
@@ -2622,7 +2659,6 @@ if n_isencao_ign:
 
 # ---------- 3. Mapa de contas ----------
 st.subheader("Passo 2 · Contas do plano usadas nos lançamentos")
-base_res = Resolvedor(plano, pontuado, raizes, {})
 pares = {Resolvedor.chave(a, ""): (a, "") for a in COLAB_ALVOS}
 for r in regras:
     for a in r["deb"] + r["cred"]:
@@ -2745,25 +2781,11 @@ if not modo_cad and ne and nc and ne not in nc and nc not in ne:
 
 # ---------- 4. Conferência ----------
 st.subheader("Passo 3 · Conferência das rubricas")
+ph_liq = st.container()
 n_ok_ = int((df["Status"] == ST_OK).sum())
 n_rev_ = int((df["Status"] == ST_REV).sum())
 n_pend_ = int((df["Status"] == ST_PEND).sum())
-mcols = st.columns(5)
-for col, s in zip(mcols, (ST_OK, ST_REV, ST_PEND, ST_NAO, ST_MAN)):
-    col.metric(s, int((df["Status"] == s).sum()))
-
 EDITAVEIS = ("Débito", "Crédito", "Descrição Lançamento", "Exportar")
-with st.expander("Ver e ajustar rubrica por rubrica", expanded=bool(n_pend_ or n_rev_)):
-    st.caption("✅ OK = pronto · ⚠️ Revisar = confira a sugestão · ❌ Pendente = falta conta. "
-               "Edições aqui valem só para este lote; para correções permanentes de contas use o Passo 2.")
-    ed = st.data_editor(
-        df, key=f"editor_{md5(df.to_json())}", hide_index=True,
-        disabled=[c for c in df.columns if c not in EDITAVEIS],
-        column_config={"Exportar": st.column_config.CheckboxColumn(),
-                       "Débito": st.column_config.TextColumn(), "Crédito": st.column_config.TextColumn(),
-                       "Descrição Lançamento": st.column_config.TextColumn(
-                           help=f"Máximo {LIM_DESC_EVENTO} caracteres")},
-    )
 
 idx_plano = plano.drop_duplicates("reduzido").set_index("reduzido")
 
@@ -2799,32 +2821,6 @@ def validar(row):
     return "; ".join(msgs)
 
 
-ed = ed.copy()
-ed["Validação"] = ed.apply(validar, axis=1)
-exportar = ed[ed["Exportar"] & (ed["Validação"] == "")].reset_index(drop=True)
-bloqueadas = ed[ed["Exportar"] & (ed["Validação"] != "")]
-if not bloqueadas.empty:
-    st.error(f"{len(bloqueadas)} linha(s) marcada(s) para exportar têm erro e ficarão fora do arquivo.")
-    with st.expander("Ver linhas com erro", expanded=True):
-        st.dataframe(bloqueadas[["Seção", "Separador", "Código", "Descrição", "Validação"]], hide_index=True)
-
-manuais = ed[ed["Status"] == ST_MAN]
-if not manuais.empty:
-    st.warning(f"📝 {len(manuais)} item(ns) não têm tipo de integração no layout — configure-os manualmente na Domínio.")
-    with st.expander("Ver itens para configurar manualmente", expanded=True):
-        st.dataframe(manuais[["Seção", "Separador", "Código", "Descrição", "Débito", "Desc. Débito",
-                              "Crédito", "Desc. Crédito"]], hide_index=True)
-
-# ---------- 4b. Verificação do líquido ----------
-# Regra: todo provento credita a conta de líquido da seção e todo desconto a debita; assim
-# Σ proventos − Σ descontos = saldo da conta de líquido (o líquido da folha). Nenhuma rubrica com
-# valor (provento/desconto) pode ficar fora do arquivo.
-st.subheader("Passo 3 · O líquido da folha fecha?")
-e_vd = ed["Tipo"].isin(["Provento", "Desconto"])
-no_arquivo = ed["Exportar"] & (ed["Validação"] == "")
-fora = ed[e_vd & ~no_arquivo]
-
-
 def _fura_liquido(row):
     liq = txt_cel(row["Conta Líquido"])
     if not liq or row["Tipo"] not in ("Provento", "Desconto"):
@@ -2833,33 +2829,111 @@ def _fura_liquido(row):
     return txt_cel(lado) != liq
 
 
+# Edições da tabela guardadas por linha: valem em qualquer filtro e somem quando o lote muda (Passo 1 ou 2).
+# Os filtros usam o lote sem edições, para a linha editada não sair da tabela no meio da edição.
+lote = md5(df.to_json())
+if st.session_state.get("ed_lote") != lote:
+    st.session_state["ed_lote"], st.session_state["ed_mudancas"] = lote, {}
+    st.session_state.pop("w_filtro", None)
+mudancas = st.session_state["ed_mudancas"]
+base = df.copy()
+base["Validação"] = base.apply(validar, axis=1)
+
+
+def aplicar_mudancas():
+    """Lote com as edições da tabela. Rubrica pendente que recebeu a conta passa a ir para o arquivo, a não ser que o
+    usuário tenha mexido no 'Exportar' dela."""
+    out_ = base.copy()
+    for i_, m_ in mudancas.items():
+        for c_, v_ in m_.items():
+            out_.at[i_, c_] = v_
+        if "Exportar" not in m_ and {"Débito", "Crédito"} & set(m_) and out_.at[i_, "Status"] == ST_PEND:
+            out_.at[i_, "Exportar"] = True
+    if mudancas:
+        out_["Validação"] = out_.apply(validar, axis=1)
+    return out_
+
+
+ed = aplicar_mudancas()
+e_vd = ed["Tipo"].isin(["Provento", "Desconto"])
+atencao = (base["Status"].isin([ST_PEND, ST_MAN]) | (base["Exportar"] & (base["Validação"] != ""))
+           | (e_vd & base["Exportar"] & base.apply(_fura_liquido, axis=1)))
+FILTROS = {"atencao": ("❌ Sem conta ou com erro", atencao), "rev": ("⚠️ Revisar", base["Status"] == ST_REV),
+           "ok": ("✅ OK", base["Status"] == ST_OK), "nao": ("⏭️ Não integrar", base["Status"] == ST_NAO),
+           "todas": ("Todas", pd.Series(True, index=base.index))}
+if st.session_state.get("w_filtro") not in FILTROS:
+    st.session_state["w_filtro"] = next((k for k in ("atencao", "rev") if FILTROS[k][1].any()), "todas")
+secoes_f = ["Todos os cálculos"] + list(dict.fromkeys(base["Seção"]))
+if st.session_state.get("w_filtro_sec") not in secoes_f:
+    st.session_state["w_filtro_sec"] = secoes_f[0]
+f1, f2, f3 = st.columns([4, 1.4, 1.4])
+filtro = f1.radio("Mostrar", list(FILTROS), key="w_filtro", horizontal=True, label_visibility="collapsed",
+                  format_func=lambda k: f"{FILTROS[k][0]} ({int(FILTROS[k][1].sum())})")
+sec_f = f2.selectbox("Cálculo", secoes_f, key="w_filtro_sec", label_visibility="collapsed")
+busca = f3.text_input("Buscar", key="w_busca", placeholder="🔎 código ou descrição", label_visibility="collapsed")
+mascara = FILTROS[filtro][1].copy()
+if sec_f != secoes_f[0]:
+    mascara &= base["Seção"] == sec_f
+if txt_cel(busca):
+    mascara &= ((base["Código"].astype(str) == txt_cel(busca))
+                | base["Descrição"].map(norm).str.contains(norm(busca), regex=False))
+view = ed[mascara]
+cols_ver = (["Status", "Seção"] + (["Separador"] if usa_sep else []) + ["Código", "Descrição", "Tipo"]
+            + (["Natureza eSocial"] if (base["Natureza eSocial"] != "").any() else [])
+            + ["Débito", "Desc. Débito", "Crédito", "Desc. Crédito", "Observação"]
+            + (["Validação"] if (base.loc[mascara, "Validação"] != "").any() else [])
+            + ["Exportar", "Descrição Lançamento"])
+if view.empty:
+    st.caption("Nenhuma rubrica neste filtro.")
+else:
+    out = st.data_editor(
+        view, key=f"editor_{lote}_{md5(f'{filtro}|{sec_f}|{busca}')}", hide_index=True, column_order=cols_ver,
+        disabled=[c for c in view.columns if c not in EDITAVEIS],
+        column_config={"Exportar": st.column_config.CheckboxColumn(),
+                       "Débito": st.column_config.TextColumn(), "Crédito": st.column_config.TextColumn(),
+                       "Descrição Lançamento": st.column_config.TextColumn(
+                           help=f"Máximo {LIM_DESC_EVENTO} caracteres")})
+    mudou = False
+    for c_ in EDITAVEIS:
+        dif = (out[c_] != view[c_]) if c_ == "Exportar" else (out[c_].map(txt_cel) != view[c_].map(txt_cel))
+        for i_ in out.index[dif]:
+            mudancas.setdefault(i_, {})[c_] = out.at[i_, c_]
+            mudou = True
+    if mudou:
+        ed = aplicar_mudancas()
+st.caption("Edite Débito, Crédito, Descrição Lançamento ou Exportar aqui (vale para este lote). Para trocar uma conta em "
+           "todas as rubricas, use 'Contas do plano usadas nos lançamentos' no Passo 2. Todas as colunas estão na "
+           "planilha de conferência (Passo 4).")
+
+exportar = ed[ed["Exportar"] & (ed["Validação"] == "")].reset_index(drop=True)
+manuais = ed[ed["Status"] == ST_MAN]
+
+# ---------- 4b. Verificação do líquido ----------
+# Regra: todo provento credita a conta de líquido da seção e todo desconto a debita; assim
+# Σ proventos − Σ descontos = saldo da conta de líquido (o líquido da folha). Nenhuma rubrica com
+# valor (provento/desconto) pode ficar fora do arquivo.
+no_arquivo = ed["Exportar"] & (ed["Validação"] == "")
+fora = ed[e_vd & ~no_arquivo]
 furam = ed[e_vd & no_arquivo & ed.apply(_fura_liquido, axis=1)]
-l1, l2, l3 = st.columns(3)
-l1.metric("Proventos/descontos no arquivo", int((e_vd & no_arquivo).sum()))
-l2.metric("Sem conta (fora do arquivo)", len(fora))
-l3.metric("Fora da conta de líquido", len(furam))
-if not fora.empty:
-    st.error(f"❌ {len(fora)} rubrica(s) ainda não têm conta definida e ficarão fora do arquivo — sem elas o líquido "
-             "da folha não fecha. Informe as contas em 'Passo 2 · Contas do plano usadas nos lançamentos' "
-             "(coluna 'Conta definida').")
-    with st.expander("Ver rubricas sem conta", expanded=True):
-        st.dataframe(fora[["Status", "Seção", "Separador", "Código", "Descrição", "Tipo", "Débito", "Crédito",
-                           "Observação"]], hide_index=True)
-if not furam.empty:
-    st.warning(f"⚠️ {len(furam)} rubrica(s) não usam a conta de líquido da seção (coluna 'Conta Líquido'). "
-               "Confirme se é intencional.")
-    with st.expander("Ver rubricas fora da conta de líquido", expanded=True):
-        st.dataframe(furam[["Seção", "Separador", "Código", "Descrição", "Tipo", "Débito", "Crédito",
-                            "Conta Líquido"]], hide_index=True)
-if fora.empty and furam.empty:
-    if modo_multi:
+contas_liq = sorted({txt_cel(x) for x in ed.loc[e_vd & no_arquivo, "Conta Líquido"]} - {""})
+nomes_liq = " e ".join(f"{c} {caixa_mista(res.desc.get(c, ''))}" for c in contas_liq) or "a conta de líquido"
+forcar = False
+with ph_liq:
+    if not fora.empty:
+        st.error(f"❌ O líquido não fecha: {len(fora)} provento(s)/desconto(s) sem conta ficariam fora do arquivo "
+                 "(filtro 'Sem conta ou com erro'). Defina a conta no Passo 2 · Contas do plano.")
+        forcar = st.checkbox("Exportar mesmo assim (o líquido não fechará)", key="w_forcar")
+    elif modo_multi:
         st.success("✅ Partidas múltiplas: proventos só com débito, descontos só com crédito e o líquido lançado "
                    "pelos itens de líquido; nenhuma rubrica com valor ficou de fora.")
+    elif not furam.empty:
+        st.warning(f"⚠️ {len(furam)} rubrica(s) não passam por {nomes_liq} (filtro 'Sem conta ou com erro') — "
+                   "confirme se é intencional; as demais fecham o líquido.")
     else:
-        st.success("✅ O líquido fecha: todo provento é creditado e todo desconto é debitado na conta de líquido, "
-                   "e nenhuma rubrica com valor ficou de fora.")
-forcar = st.checkbox("Permitir exportar mesmo assim (o líquido não fechará)", key="w_forcar",
-                     disabled=fora.empty)
+        st.success(f"✅ O líquido fecha: os {int((e_vd & no_arquivo).sum())} proventos e descontos do arquivo passam "
+                   f"por {nomes_liq}; nenhum ficou de fora.")
+    if not manuais.empty:
+        st.caption(f"📝 {len(manuais)} item(ns) sem tipo de integração no leiaute: configure-os na Domínio.")
 
 # ---------- 5. Montagem do layout (1 lançamento por rubrica/item) ----------
 st.subheader("Passo 4 · Arquivo para importar na Domínio")
@@ -2948,9 +3022,6 @@ integra = pd.DataFrame({
 
 cortadas = sum(1 for c, d in zip(exp["_cod"], exp["Descrição"])
                if c > 0 and len(f"{c} - {caixa_mista(d)}") > LIM_DESC_EVENTO)
-if cortadas:
-    st.info(f"{cortadas} descrição(ões) cortada(s) em {LIM_DESC_EVENTO} caracteres — "
-            "ajuste na coluna 'Descrição Lançamento' se quiser abreviar.")
 
 # sem o código da empresa o bloqueio já aparece uma vez ("falta o código"): a conformidade confere o resto
 emp_conf = {COLS_EVENTO[0]: emp if empresa_ok else 0}
@@ -2958,47 +3029,12 @@ checagens = (checar_layout(evento.assign(**emp_conf), integra.assign(**{COLS_INT
                            multi=modo_multi) if n else [])
 erros_layout = [c for c in checagens if c["Nível"] == "Erro" and c["Resultado"] == "❌"]
 avisos_layout = [c for c in checagens if c["Nível"] == "Aviso" and c["Resultado"] == "⚠️"]
-with st.expander(f"Conformidade com o layout da Domínio (FOINTEGCONT / FOINTEGCONTEVE) — "
-                 f"{len(erros_layout)} erro(s), {len(avisos_layout)} aviso(s)",
-                 expanded=bool(erros_layout or avisos_layout)):
-    if checagens:
-        st.dataframe(pd.DataFrame(checagens), hide_index=True, use_container_width=True)
-    else:
-        st.info("Nenhum lançamento para conferir.")
-    st.caption("As verificações conferem ordem das colunas, tipos, limites de tamanho, chave única e vínculos do arquivo "
-               "contra as tabelas de destino (FOINTEGCONT e FOINTEGCONTEVE).")
 
 zip_imp, resumo_partes, passos_imp = (pacote_importacao(evento, integra, emp, leiaute_num) if n
                                       else (b"", {}, []))
 sem_cp = fora_do_cp1252(evento[COLS_EVENTO[4]].tolist() + [complemento]) if n else []
 if sem_cp:
     st.warning("⚠️ Texto com caractere fora do Windows-1252 (no TXT vira '?'): " + "; ".join(sem_cp[:5]))
-
-e1, e2, e3 = st.columns(3)
-e1.metric("Lançamentos (evento)", len(evento))
-e2.metric("Vínculos (integra)", len(integra))
-e3.metric("Configurar manualmente", len(manuais))
-with st.expander("Como importar na Domínio (importação via tabela)", expanded=len(resumo_partes) > 1):
-    if len(resumo_partes) > 1:
-        st.info("A importação via tabela grava **0** em campo numérico vazio lido do arquivo — por isso a "
-                "contrapartida vinha 0. O lado sem conta só fica **em branco** com o campo em **Valor fixo = NULO** "
-                "no leiaute (campo com valor fixo não ocupa coluna no TXT). O .zip separa os lançamentos em partes: "
-                "a parte 2 vai sem a coluna CONTA_CRED e a parte 3 sem a coluna CONTA_DEB.")
-        st.dataframe(pd.DataFrame([{"Parte": p, "Pasta": PARTES[p][0], "O que vai": PARTES[p][1],
-                                    "Campo com Valor fixo = NULO": PARTES[p][2] or "— (leiaute normal)",
-                                    "Lançamentos": v[0], "Vínculos": v[1]} for p, v in resumo_partes.items()]),
-                     hide_index=True, use_container_width=True)
-    for i, t_ in enumerate(passos_imp, 1):
-        st.markdown(f"{i}. {t_}")
-    st.caption("O .zip traz o LEIA-ME com este passo a passo, a posição de cada coluna (estrutura_arquivos.csv), "
-               "a consulta que mostra se algum código de lançamento já existe na empresa (antes de importar), a que "
-               "confere se ficou conta 0 (depois) e o script que corrige lançamentos já importados com 0"
-               + ("; com o número do leiaute (Opções avançadas), também os scripts do leiaute de cada parte."
-                  if len(resumo_partes) > 1 else "."))
-with st.expander("Pré-visualizar o arquivo (evento e integra)"):
-    t1, t2 = st.tabs([ABA_EVENTO, ABA_INTEGRA])
-    t1.dataframe(evento.astype(str), hide_index=True, use_container_width=True)
-    t2.dataframe(integra.astype(str), hide_index=True, use_container_width=True)
 
 
 def excel_bytes(abas: dict) -> bytes:
@@ -3045,7 +3081,7 @@ if not empresa_ok:
 if n == 0:
     motivos.append("nenhum lançamento foi gerado")
 if erros_layout:
-    motivos.append(f"{len(erros_layout)} erro(s) de conformidade com o layout da Domínio")
+    motivos.append(f"{len(erros_layout)} erro(s) de conformidade com o leiaute da Domínio")
 if not fora.empty and not forcar:
     motivos.append(f"{len(fora)} rubrica(s) sem conta definida (o líquido não fecha)")
 if liq_sem_conta:
@@ -3056,7 +3092,7 @@ if modo_multi and not liquidos_sel:
 desenhar_passos(ph_passos, 3 if bloqueio_import else 4)
 with ph_resumo.container():
     if motivos:
-        st.error("⛔ Ainda não dá para importar: " + "; ".join(motivos) + ". Veja os Passos 2 e 3 abaixo.")
+        st.error("⛔ Ainda não dá para importar: " + "; ".join(motivos) + ".")
     elif n_rev_ or not furam.empty or avisos_layout or not conflitos.empty or not fora.empty:
         st.warning(f"⚠️ Arquivo gerado, mas confira antes de importar: {n_rev_} rubrica(s) marcada(s) como 'Revisar'"
                    + ("; exportação liberada com o líquido não fechando" if not fora.empty else "") + ".")
@@ -3071,18 +3107,17 @@ with ph_resumo.container():
               ("Pelos itens de líquido" if (modo_multi and fora.empty and not liq_sem_conta and liquidos_sel)
                else "Fecha") if (fora.empty and furam.empty and not liq_sem_conta) else "Não fecha" if not fora.empty or liq_sem_conta else "Confirmar")
 
-if erros_layout:
-    st.error("❌ O arquivo não está conforme o layout da Domínio (veja 'Conformidade com o layout' acima) — "
-             "o download está bloqueado.")
-elif not fora.empty and not forcar:
-    st.error("❌ Download bloqueado: há rubricas sem conta definida, e o líquido não fecharia. Defina as contas no "
-             "Passo 2 ou marque 'Permitir exportar mesmo assim' no Passo 3.")
-
 sufixo = "_completo" if modo_cad else ""
 st.download_button(f"⬇️ Baixar arquivos da importação via tabela (.zip com TXT — {len(evento)} lançamentos"
                    + (f", {len(resumo_partes)} partes)" if len(resumo_partes) > 1 else ")"),
                    zip_imp, file_name=f"integracao_folha_emp{cod_empresa}{sufixo}.zip", mime="application/zip",
                    disabled=bloqueio_import, type="primary")
+if motivos:
+    st.caption("🔒 Download liberado quando resolver: " + "; ".join(motivos) + ".")
+else:
+    st.caption(f"{len(evento)} lançamentos e {len(integra)} vínculos · leiaute "
+               + ("✅ conforme" if not erros_layout else "❌ com erro") + f" ({len(checagens)} verificações)"
+               + (f" · {cortadas} descrição(ões) cortada(s) em {LIM_DESC_EVENTO} caracteres" if cortadas else ""))
 c1_, c2, c3 = st.columns(3)
 c1_.download_button("📄 Mesmo conteúdo em planilha (integra/evento)",
                     excel_bytes({ABA_INTEGRA: integra, ABA_EVENTO: evento}),
@@ -3094,3 +3129,35 @@ c2.download_button("📋 Planilha de conferência completa", excel_bytes(conf_ab
 c3.download_button("💾 Salvar configuração da empresa (.json)",
                    json.dumps(cfg_out, ensure_ascii=False, indent=2).encode("utf-8"),
                    file_name=f"config_folha_emp{cod_empresa}.json", mime="application/json")
+
+with st.expander("Como importar na Domínio (importação via tabela)"
+                 + (f" — {len(resumo_partes)} partes" if len(resumo_partes) > 1 else ""),
+                 expanded=len(resumo_partes) > 1 and not motivos):
+    if len(resumo_partes) > 1:
+        st.info("A importação via tabela grava **0** em campo numérico vazio lido do arquivo — por isso a "
+                "contrapartida vinha 0. O lado sem conta só fica **em branco** com o campo em **Valor fixo = NULO** "
+                "no leiaute (campo com valor fixo não ocupa coluna no TXT). O .zip separa os lançamentos em partes: "
+                "a parte 2 vai sem a coluna CONTA_CRED e a parte 3 sem a coluna CONTA_DEB.")
+        st.dataframe(pd.DataFrame([{"Parte": p, "Pasta": PARTES[p][0], "O que vai": PARTES[p][1],
+                                    "Campo com Valor fixo = NULO": PARTES[p][2] or "— (leiaute normal)",
+                                    "Lançamentos": v[0], "Vínculos": v[1]} for p, v in resumo_partes.items()]),
+                     hide_index=True, use_container_width=True)
+    for i, t_ in enumerate(passos_imp, 1):
+        st.markdown(f"{i}. {t_}")
+    st.caption("O .zip traz o LEIA-ME com este passo a passo, a posição de cada coluna (estrutura_arquivos.csv), "
+               "a consulta que mostra se algum código de lançamento já existe na empresa (antes de importar), a que "
+               "confere se ficou conta 0 (depois) e o script que corrige lançamentos já importados com 0"
+               + ("; com o número do leiaute (Opções avançadas), também os scripts do leiaute de cada parte."
+                  if len(resumo_partes) > 1 else "."))
+with st.expander(f"Conformidade com o leiaute da Domínio — {len(erros_layout)} erro(s), {len(avisos_layout)} aviso(s)",
+                 expanded=bool(erros_layout)):
+    if checagens:
+        st.dataframe(pd.DataFrame(checagens), hide_index=True, use_container_width=True)
+    else:
+        st.info("Nenhum lançamento para conferir.")
+    st.caption("Confere ordem das colunas, tipos, limites de tamanho, chave única e vínculos do arquivo contra as "
+               "tabelas de destino (FOINTEGCONT e FOINTEGCONTEVE).")
+with st.expander("Pré-visualizar o arquivo (evento e integra)"):
+    t1, t2 = st.tabs([ABA_EVENTO, ABA_INTEGRA])
+    t1.dataframe(evento.astype(str), hide_index=True, use_container_width=True)
+    t2.dataframe(integra.astype(str), hide_index=True, use_container_width=True)
