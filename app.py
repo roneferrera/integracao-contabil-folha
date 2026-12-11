@@ -31,9 +31,20 @@ Motor 100% determinístico (regex + regras de substring). Sem IA, sem APIs, sem 
     desmarcado = Tipo 3/4 próprio com a mesma classificação por natureza da Folha. Como na integração real
                  da Domínio, o cálculo passa por Salários a Pagar: a 937 leva o líquido das férias para
                  Adiantamento de Férias e a 51 leva o líquido da rescisão para Rescisões a Pagar.
+- 13º Salário a Pagar: quando o plano tem a conta, as rubricas do cálculo de 13º (adiantamento e integral, com
+  INSS/IRRF/pensão/adiantamento descontados) passam por ela no lugar de Salários a Pagar, e os líquidos de 13º das
+  partidas múltiplas também. O 13º pago em outro cálculo fica no passivo daquele cálculo: rescisão/resilição/
+  aviso (a 51 transfere o líquido), férias (a 937) e folha mensal (diferença/complemento do 13º, CCT,
+  retroativo, antecipação salarial, 13º mensal, intermitente, Verde e Amarelo).
 - Provisão (Tipos 5/6): férias e 13º pagos (e o FGTS/INSS sobre eles) baixam a provisão; o "Valor Estorno
-  Provisão" da Domínio é ajuste do saldo da provisão, não a baixa das férias pagas.
+  Provisão" da Domínio é ajuste do saldo da provisão, não a baixa das férias pagas. O 1/12 indenizado do aviso e a
+  dobra de férias não foram provisionados: vão para despesa (a dobra em Indenizações Trabalhistas).
+- Obrigações próprias: JCP (despesa de JCP × JCP a Pagar), aluguéis pagos pela folha (Aluguéis × Aluguéis a
+  Pagar, IRRF s/ aluguéis), distribuição de lucros (Patrimônio Líquido × Pró-labore a Pagar) e RPA (Serviços de
+  Autônomos × Autônomos a Pagar; outros descontos do RPA baixam Adiantamentos a Terceiros/Fornecedores).
 - Entidade filantrópica: gera também os itens de isenção (25 a 36) como estorno do INSS patronal.
+- PIS sobre a folha (itens de PIS da Empresa, da Provisão e das compensações): só é integrado em entidade
+  filantrópica ou quando o plano tem conta de despesa de PIS s/ folha; nas demais empresas fica em "Não integrar".
 - Conferências: chave única do lançamento (empresa+separador+código+tipo), uma rubrica por lançamento
   em cada empresa+separador+tipo, verificação do líquido e conformidade com FOINTEGCONT/FOINTEGCONTEVE.
 
@@ -83,10 +94,10 @@ SECOES_TIPO1 = ("Folha Normal", "Adiantamento", "13º Salário")
 # Itens de Líquido do Tipo 1 (FOINTEGCONTITENS): código -> (descrição, contas candidatas em ordem)
 LIQUIDOS = {
     -1: ("Líquido Folha", ["SAL_PAGAR"]), -2: ("Líquido Adiantamento", ["SAL_PAGAR"]),
-    -3: ("Líquido Adiantamento 13º", ["SAL_PAGAR"]), -4: ("Líquido 13º", ["SAL_PAGAR"]),
-    -5: ("Líquido Empregador", ["PROLAB_PAGAR", "SAL_PAGAR"]), -6: ("Líquido Autônomo", ["SAL_PAGAR"]),
+    -3: ("Líquido Adiantamento 13º", ["DEC_PAGAR", "SAL_PAGAR"]), -4: ("Líquido 13º", ["DEC_PAGAR", "SAL_PAGAR"]),
+    -5: ("Líquido Empregador", ["PROLAB_PAGAR", "SAL_PAGAR"]), -6: ("Líquido Autônomo", ["AUTON_PAGAR", "SAL_PAGAR"]),
     -7: ("Líquido Férias", ["FER_PAGAR", "SAL_PAGAR"]),
-    -15: ("Líquido Participação Lucro", ["SAL_PAGAR"]), -16: ("Líquido RPA", ["SAL_PAGAR"]),
+    -15: ("Líquido Participação Lucro", ["SAL_PAGAR"]), -16: ("Líquido RPA", ["AUTON_PAGAR", "SAL_PAGAR"]),
     -17: ("Líquido Resilição Professor", ["SAL_PAGAR"]), -18: ("Líquido Convocação Intermitente", ["SAL_PAGAR"]),
 }
 LIQUIDOS_PADRAO = [-1, -2, -3, -4, -5, -7]
@@ -729,6 +740,8 @@ ALVOS = {
     "PREMIOS": (G, "Prêmios e Gratificações", [(["PREMIO*"], []), (["GRATIFICAC*"], []),
                                                (["BONIFICAC*"], [])]),
     "COMISSOES": (G, "Comissões", [(["COMISS*"], ["BANCARI*"])]),
+    "PLR": (G, "Participação nos Lucros (PLR)", [(["PARTICIPAC*", "LUCRO*"], ["PAGAR", "DISTRIBU*", "RECEB*"]),
+                                                (["PLR"], ["PAGAR"])]),
     "DECIMO": (G, "13º Salário", _13((), ["PROVIS*", "INSS", "FGTS", "PIS", "PAGAR", "ADIANT*"])),
     "FERIAS": (G, "Férias", [(["FERIAS"], ["PROVIS*", "PAGAR", "INSS", "FGTS", "PIS", "ADIANT*"])]),
     "INSS": (G, "INSS (encargo)", [
@@ -765,6 +778,17 @@ ALVOS = {
         (["REMUNERAC*", "PAGAR"], ["DIRETOR*", "PRO LABORE", "FERIAS", "13O", "13A", "13", "DECIMO*", "RESCIS*"]),
         (["OBRIGAC*", "PESSOAL"], ["INSS", "FGTS", "IRRF", "PROVIS*"])]),
     "FER_PAGAR": (PA, "Férias a Pagar", [(["FERIAS", "PAGAR"], ["PROVIS*"])]),
+    "DEC_PAGAR": (PA, "13º Salário a Pagar", _13(["PAGAR"], ["PROVIS*", "INSS", "FGTS", "IRRF", "PIS", "ADIANT*",
+                                                             "ENCARGO*"])),
+    "AUTON_PAGAR": (PA, "Autônomos a Pagar (RPA)", [(["AUTONOM*", "PAGAR"], ["INSS", "IRRF", "ISS"]),
+                                                   (["RPA", "PAGAR"], ["INSS", "IRRF", "ISS"]),
+                                                   (["SERVICO*", "TERCEIROS", "PAGAR"], [])]),
+    "JCP_PAGAR": (PA, "JCP a Pagar", [(["JUROS", "CAPITAL PROPRIO", "PAGAR"], []), (["JCP", "PAGAR"], [])]),
+    "ALUGUEL_PAGAR": (PA, "Aluguéis a Pagar", [(["ALUGUE*", "PAGAR"], ["IRRF"])]),
+    # Patrimônio Líquido (no lado do Passivo): distribuição de lucros aos sócios
+    "LUCROS_DIST": (PA, "Lucros Distribuídos / Acumulados (PL)", [
+        (["LUCRO*", "DISTRIBUID*"], ["PAGAR", "RECEB*", "ALIENAC*"]), (["LUCROS ACUMULADOS"], []),
+        (["LUCRO*", "ACUMULADO*"], ["PREJUIZO*"]), (["LUCRO*", "DISTRIBUIR"], ["PAGAR"])]),
     "RESC_PAGAR": (PA, "Rescisões a Pagar", [(["RESCIS*", "PAGAR"], [])]),
     "PROLAB_PAGAR": (PA, "Pró-labore a Pagar", [(["PRO LABORE", "PAGAR"], []), (["PRO LABORE"], ["INSS"]),
                                                 (["HONORARIO*", "DIRETOR*"], ["INSS"]), (["RETIRADA*", "SOCIO*"], []),
@@ -793,15 +817,22 @@ ALVOS = {
         (["CONTRIBUIC*", "ASSISTENCIA*"], ["PATRONAL", "MEDICA*", "SAUDE", "SOCIAL", "ODONTO*"]),
         (["CONTRIBUIC*", "CONFEDERATIV*"], ["PATRONAL"])]),
     "SIND_PAT_REC": (PA, "Contribuição Sindical Patronal a Recolher", [(["SINDICA*", "PATRONAL"], [])]),
+    "ASSIST_REC": (PA, "Contribuição Assistencial a Recolher", [
+        (["CONTRIBUIC*", "ASSISTENCIA*"], ["PATRONAL", "MEDICA*", "SAUDE", "SOCIAL", "ODONTO*"]),
+        (["ASSISTENCIAL"], ["PATRONAL"]), (["NEGOCIAL"], ["PATRONAL"])]),
     "EMPREST": (PA, "Empréstimos Consignados a Repassar", [
         (["CONSIGNA*"], []), (["EMPRESTIMO*", "EMPREGADO*"], []),
         (["EMPRESTIMO*", "FUNCIONARIO*"], []), (["EMPRESTIMO*", "FOLHA"], []),
         (["CREDITO*", "TRABALHADOR*"], []), (["ECONSIGNADO*"], [])]),
     "PENSAO": (PA, "Pensão Alimentícia a Repassar", [(["PENSAO*"], [])]),
     "ISS_REC": (PA, "ISS Retido a Recolher", [
-        (["ISS", "RECOLHER"], ["PROVIS*"]), (["ISS", "RETIDO"], []), (["ISSQN"], []), (["ISS"], ["PROVIS*"])]),
+        (["ISS", "RETIDO"], ["PROVIS*"]), (["ISS", "RECOLHER"], ["PROVIS*"]), (["ISSQN"], []), (["ISS"], ["PROVIS*"])]),
+    "IRRF_ALUGUEL": (PA, "IRRF s/ Aluguéis a Recolher", [(["IRRF", "ALUGUE*"], []),
+                                                         (["IMPOSTO*", "RENDA", "ALUGUE*"], [])]),
+    # sem as contas com alvo próprio (pensão, consignado, crédito do trabalhador)
     "REPASSES": (PA, "Outros Descontos a Repassar", [
-        (["ASSOCIAC*"], []), (["REPASS*"], []), (["OUTRAS", "CONSIGNAC*"], []), (["OUTRAS", "PAGAR"], [])]),
+        (["ASSOCIAC*"], ["PENSAO*", "EMPRESTIMO*", "CREDITO*"]), (["REPASS*"], ["PENSAO*", "EMPRESTIMO*", "CREDITO*"]),
+        (["OUTRAS", "CONSIGNAC*"], []), (["OUTRAS", "PAGAR"], [])]),
     "CPRB_REC": (PA, "INSS Receita Bruta (CPRB) a Recolher", [(["RECEITA BRUTA"], ["PROVIS*"]),
                                                                (["CPRB"], [])]),
     "P_PROV_FER": (PA, "Provisão para Férias", [(["PROVIS*", "FERIAS"], ["INSS", "FGTS", "PIS"])]),
@@ -820,6 +851,9 @@ ALVOS = {
         (["ANTECIPAC*", "SALARI*"], ["13O", "13A", "13", "DECIMO*", "FERIAS"])]),
     "ADIANT_13": (AT, "Adiantamento de 13º", _13(["ADIANTAMENTO*"]) + _13(["ANTECIPAC*"])),
     "ADIANT_FER": (AT, "Adiantamento de Férias", [(["ADIANTAMENTO*", "FERIAS"], []), (["ANTECIPAC*", "FERIAS"], [])]),
+    "ADIANT_TERC": (AT, "Adiantamentos a Terceiros/Fornecedores", [
+        (["ADIANTAMENTO*", "AUTONOM*"], []), (["ADIANTAMENTO*", "TERCEIROS"], []),
+        (["ADIANTAMENTO*", "FORNECEDOR*"], [])]),
     "INSS_COMP": (AT, "INSS a Compensar (retenções)", [(["INSS", "COMPENSAR"], ["MATERN*", "FAMILIA"]),
                                                        (["INSS", "RECUPERAR"], [])]),
     "BENEF_INSS": (AT, "Sal.-Família/Maternidade a Compensar", [
@@ -832,10 +866,20 @@ ALVOS = {
         (["IR", "COMPENSAR"], []), (["IR", "RECUPERAR"], [])]),
     "PIS_COMP": (AT, "PIS a Compensar", [(["PIS", "COMPENSAR"], []), (["PIS", "RECUPERAR"], [])]),
     # ---- Auxílios e serviços de autônomo: só pela natureza eSocial (14xx/16xx/18xx e 3501), sem regra na descrição
+    "CRECHE": (G, "Auxílio-Creche", [(["CRECHE*"], ["PAGAR"])]),
+    "HOME_OFFICE": (G, "Auxílio Home Office", [(["HOME OFFICE"], ["PAGAR"]), (["TELETRAB*"], ["PAGAR"])]),
+    "AJUDA_CUSTO": (G, "Ajuda de Custo", [(["AJUDA*", "CUSTO*"], ["PAGAR"])]),
+    "KM": (G, "Reembolso de Quilometragem", [(["QUILOMETR*"], ["PAGAR"]), (["KM"], ["PAGAR"]),
+                                             (["LOCOMOC*"], ["PAGAR"])]),
+    "DIARIAS": (G, "Diárias de Viagem", [(["DIARIA*"], ["PAGAR"])]),
+    "ALUGUEL": (G, "Aluguéis (despesa)", [(["ALUGUE*", "IMOVE*"], ["PAGAR", "RECEITA*", "RECEB*"]),
+                                         (["ALUGUE*"], ["PAGAR", "RECEITA*", "RECEB*", "MAQUINA*", "EQUIPAMENTO*",
+                                                        "VEICULO*"])]),
+    # genérico: não usa as contas de um benefício específico (creche, home office, bolsa de estagiário)
     "OUTROS_BENEF": (G, "Outros Auxílios e Benefícios", [
-        (["AUXILIO*"], ["DOENCA", "MATERN*", "FAMILIA", "ALIMENTAC*", "REFEIC*", "TRANSPORTE*", "PAGAR", "RECOLHER"]),
-        (["AJUDA*", "CUSTO*"], ["PAGAR"]), (["CRECHE*"], []), (["REEMBOLSO*"], ["PAGAR", "RECEBER"]),
-        (["RESSARCIMENTO*"], ["PAGAR", "RECEBER"]), (["DIARIA*"], ["PAGAR"]),
+        (["OUTROS", "AUXILIO*"], []), (["OUTROS", "BENEFICIO*"], []),
+        (["AUXILIO*"], ["DOENCA", "MATERN*", "FAMILIA", "ALIMENTAC*", "REFEIC*", "TRANSPORTE*", "PAGAR", "RECOLHER",
+                       "CRECHE*", "HOME OFFICE", "BOLSA*", "ESTAGIARI*"]),
         (["BENEFICIO*"], ["PAGAR", "PREVIDENCIA*"])]),
     # ---- Resultado (todas as raízes de custos/despesas) e receita
     "SERV_PF": (RS, "Serviços de Autônomos (Pessoa Física)", [
@@ -844,13 +888,16 @@ ALVOS = {
         (["AUTONOM*"], ["INSS", "IRRF", "ISS", "RECOLHER", "PAGAR", "RETID*"])]),
     "SIND_PAT": (RS, "Contribuição Sindical Patronal (despesa)", [(["SINDICA*", "PATRONAL"], [])]),
     "TAXAS_DIV": (RS, "Taxas Diversas", [(["TAXAS DIVERSAS"], []), (["TAXAS", "CONTRIBUIC*"], [])]),
+    "JCP": (RS, "Juros sobre o Capital Próprio (despesa)", [(["JUROS", "CAPITAL PROPRIO"], ["PAGAR", "RECEB*", "RECEITA*"]),
+                                                           (["JCP"], ["PAGAR", "RECEB*", "RECEITA*"])]),
+    "MULTA_TRANSITO": (RS, "Multas de Trânsito", [(["MULTA*", "TRANSITO"], [])]),
     "CPRB_DED": (RR, "(-) INSS Receita Bruta (CPRB)", [
         (["INSS", "RECEITA BRUTA"], ["RECOLHER", "PAGAR"]), (["CPRB"], ["RECOLHER", "PAGAR"]),
         (["CONTRIBUIC*", "PREVIDENCIARIA*", "RECEITA*"], ["RECOLHER", "PAGAR"])]),
 }
 
 # Contas de obrigação/direito com o colaborador: itens patronais nunca podem usá-las
-COLAB_ALVOS = ["SAL_PAGAR", "FER_PAGAR", "RESC_PAGAR", "PROLAB_PAGAR",
+COLAB_ALVOS = ["SAL_PAGAR", "DEC_PAGAR", "FER_PAGAR", "RESC_PAGAR", "PROLAB_PAGAR",
                "ADIANT_SAL", "ADIANT_13", "ADIANT_FER", "EMPREST", "PENSAO"]
 
 # Grupo sintético que indica obrigação/direito da folha: entre contas candidatas do Ativo/Passivo, as que estão
@@ -859,7 +906,8 @@ TERMOS_GRUPO_FOLHA = ("SALARIO*", "ORDENADO*", "TRABALHIST*", "PREVIDENCIARI*", 
                       "FOLHA*", "EMPREGADO*", "FUNCIONARIO*", "COLABORADOR*")
 # Benefícios e comissões costumam ficar em outro grupo de despesa: sem conta no grupo do separador,
 # procura em todo o resultado antes de cair em Salários.
-FORA_DO_GRUPO = {"BOLSA", "ASSIST", "VT", "ALIM", "SEGURO", "TREIN", "COMISSOES", "OUTROS_BENEF"}
+FORA_DO_GRUPO = {"BOLSA", "ASSIST", "VT", "ALIM", "SEGURO", "TREIN", "COMISSOES", "OUTROS_BENEF", "CRECHE", "HOME_OFFICE",
+                 "AJUDA_CUSTO", "KM", "DIARIAS", "PLR", "ALUGUEL"}
 
 # Plano referencial da RFB (ECF) da coluna "Classificação ECF" do plano exportado da Domínio: é nacional e vale
 # para qualquer plano de contas mapeado. Os códigos mudam conforme o referencial (Geral × Imunes/Isentas), por
@@ -1441,18 +1489,87 @@ def tipo_rubrica(codigo, d, cad):
     return inferir_tipo(d), "Inferido — código ausente no cadastro"
 
 
+def e_distrib_lucros(d):
+    return tem(d, "DIVIDENDO*") or (tem(d, "DISTRIBUIC*", "DISTRIB") and tem(d, "LUCRO*"))
+
+
+def e_plr(d):
+    return (tem(d, "PLR") or (tem(d, "PARTICIPAC*", "PARTIC") and tem(d, "LUCRO*", "RESULTADO*"))) \
+        and not e_distrib_lucros(d)
+
+
+def e_jcp(d):
+    return tem(d, "JCP") or (tem(d, "JUROS", "JUR") and tem(d, "CAPITAL", "CAP"))
+
+
+def e_aluguel(d):
+    return tem(d, "ALUGUE*") and not tem(d, "AUXILIO*", "AUX", "AJUDA*", "MORADIA", "HABITAC*")
+
+
+def e_rpa(d):
+    """Autônomo (RPA): serviços, INSS/IRRF/ISS retidos, troco e outros descontos do recibo."""
+    return tem(d, "RPA", "AUTONOM*", "ISS", "ISSQN")
+
+
+def e_1_12_indenizado(d):
+    """Projeção do aviso prévio indenizado: '1/12 INDENIZADO', '1/12 IND', '1/12 INDE', '1/12 INDEN', '1/12 AVISO'."""
+    return tem(d, "1 12") and tem(d, "INDE*", "IND", "AVISO*")
+
+
+def e_ferias_dobro(d):
+    return e_ferias(d) and tem(d, "DOBRO", "DOBR", "DOBRA")
+
+
 def e_socio(d):
-    """Pró-labore e rubricas 'EMPREGADOR' (INSS/IRRF/troco do sócio)."""
-    if tem(d, "PRO LAB*"):
+    """Pró-labore, distribuição de lucros e rubricas 'EMPREGADOR' (INSS/IRRF/troco do sócio)."""
+    if tem(d, "PRO LAB*") or e_distrib_lucros(d):
         return True
     return tem(d, "EMPREGADOR") and tem(d, "INSS", "IRRF", "TROCO", "ESTOURO", "ADTO", "ADIANT*")
 
 
-def passivo_secao(d):
+# 13º pago fora do cálculo de 13º: fica no passivo do cálculo em que é pago. Rescisão, resilição e aviso prévio
+# (a 51 transfere o líquido), férias (a 937) e folha mensal: diferença/complemento do 13º (natureza 5005, pago na
+# folha de dezembro/janeiro), CCT, retroativo, antecipação salarial, 13º mensal, intermitente e Verde e Amarelo
+FORA_DO_CALCULO_13 = ("RESC*", "RESILIC*", "AVISO*", "1 12", "INDEN*", "PROPORC*", "DIF*", "PARC*", "CCT",
+                      "RETRO*", "ALTERAC*", "ANTECIP*", "ANTEC", "ANT", "MENS*", "MEN", "INTERMITENT*", "VERDE")
+NAT_FORA_DO_CALCULO_13 = {5005, 6001, 6002}
+
+
+def e_calculo_13(d, nat=None):
+    """Rubrica do cálculo de 13º (adiantamento e integral) e o que ele desconta (INSS, IRRF, pensão, adiantamento)."""
+    return (e13(d) and not e_ferias(d) and not tem(d, *FORA_DO_CALCULO_13)
+            and nat not in NAT_FORA_DO_CALCULO_13)
+
+
+def passivo_secao(d, sec=None, nat=None):
     """Conta de passagem do cálculo. Férias e Rescisão também passam por Salários a Pagar, como a Domínio integra:
-    o líquido das férias sai pela 937 (Adiantamento de Férias) e o da rescisão pela 51 (Rescisões a Pagar)."""
+    o líquido das férias sai pela 937 (Adiantamento de Férias) e o da rescisão pela 51 (Rescisões a Pagar).
+    O cálculo de 13º (Tipo 1) passa por 13º Salário a Pagar, quando o plano tem a conta."""
     if e_socio(d): return ["PROLAB_PAGAR", "SAL_PAGAR"]
+    if e_rpa(d): return ["AUTON_PAGAR", "SAL_PAGAR"]
+    if TIPO_INTEGRACAO.get(sec) == 1 and e_calculo_13(d, nat): return ["DEC_PAGAR", "SAL_PAGAR"]
     return ["SAL_PAGAR"]
+
+
+# Obrigação própria da rubrica, fora da conta de passagem do cálculo: o líquido dela fica nessa conta
+PASSIVOS_PROPRIOS = {"JCP_PAGAR", "ALUGUEL_PAGAR"}
+PASSIVO_JCP = ["JCP_PAGAR", "PROLAB_PAGAR", "SAL_PAGAR"]
+PASSIVO_ALUGUEL = ["ALUGUEL_PAGAR", "SAL_PAGAR"]
+
+
+def ajustar_passivo(tipo, d, sec, reg, deb, cred):
+    """Troca Salários a Pagar pela conta de passagem do cálculo da rubrica (13º Salário a Pagar no cálculo de 13º).
+    Retorna (deb, cred, contas do líquido)."""
+    lado = cred if tipo == "Provento" else deb if tipo == "Desconto" else []
+    if lado[:1] and lado[0] in PASSIVOS_PROPRIOS:
+        return deb, cred, lado
+    L = passivo_secao(d, sec, reg.get("natureza") if reg else None)
+    if L[0] == "DEC_PAGAR":
+        if tipo == "Provento" and cred[:1] == ["SAL_PAGAR"]:
+            cred = L
+        elif tipo == "Desconto" and deb[:1] == ["SAL_PAGAR"]:
+            deb = L
+    return deb, cred, L
 
 
 def alvo_adiant(d):
@@ -1488,8 +1605,11 @@ def alvo_dre_provento(d):
     if e_licenca_remunerada(d) and not tem(d, "GOZ*"): return ["SALARIOS"], True
     if tem(d, "HORAS EXTRA*", "EXTRAS", "BANCO DE HORAS"): return ["HE", "SALARIOS"], True
     if e13(d): return ["DECIMO", "SALARIOS"], True
+    # Dobra de férias (CLT art. 137) é penalidade: despesa de indenização, não baixa a provisão
+    if e_ferias_dobro(d): return ["INDENIZ", "FERIAS", "SALARIOS"], True
     if e_ferias(d): return ["FERIAS", "SALARIOS"], True
     if tem(d, "AVISO PREVIO", "INDENIZ*", "MULTA", "ESTABILIDADE"): return ["INDENIZ", "SALARIOS"], True
+    if e_plr(d): return ["PLR", "PREMIOS", "SALARIOS"], True
     if tem(d, "PREMIO*", "GRATIFIC*", "BONUS", "PLR", "PARTICIPACAO LUCRO*", "PARTIC LUCRO*"):
         return ["PREMIOS", "SALARIOS"], True
     if tem(d, "COMISS*"): return ["COMISSOES", "PREMIOS", "SALARIOS"], True
@@ -1498,27 +1618,37 @@ def alvo_dre_provento(d):
     if tem(d, "REFEICAO", "ALIMENTACAO", "CESTA", "VR"): return ["ALIM"], True
     if tem(d, "SEGURO*"): return ["SEGURO", "ASSIST"], True
     if tem(d, "TREINAMENTO", "CURSO*"): return ["TREIN"], True
+    if e_rpa(d): return ["SERV_PF", "SALARIOS"], True
     return ["SALARIOS"], tem(d, *TERMOS_SALARIO)
 
 
 def classificar_provento(d, baixa_prov):
     L = passivo_secao(d)
+    if tem(d, "LIQUIDO", "LIQ") and tem(d, "ANTERIOR"):
+        return [], [], "Líquido da folha do mês anterior — rubrica em desuso, não integrar", True
     if tem(d, "ESTOURO", "TROCO", "ARRED*"):
         return ["ADIANT_SAL"], L, "Estouro/troco/arredondamento: crédito a receber do empregado", False
     if tem(d, "ADIANT*", "ADTO"):
         return alvo_adiant(d), L, "Adiantamento pago: Ativo × obrigação", False
     if tem(d, "DEV", "DEVOLUCAO", "ESTORNO*") and tem(d, "EMPREST*", "CONSIG*"):
         return ["EMPREST"], L, "Devolução/estorno de consignado descontado", True
+    if e_distrib_lucros(d):
+        return ["LUCROS_DIST"], L, ("Distribuição de lucros ao sócio: sai do patrimônio líquido (não é despesa) — "
+                                   "confirme a conta do sócio"), True
+    if e_jcp(d):
+        return ["JCP"], PASSIVO_JCP, "Juros sobre o capital próprio: despesa financeira × JCP a pagar", False
+    if e_aluguel(d):
+        return ["ALUGUEL"], PASSIVO_ALUGUEL, "Aluguel pago pela folha: despesa de aluguel × aluguéis a pagar", False
     # Maternidade reembolsada pelo INSS: SEMPRE pela conta-ponte (baixa no Tipo 10 "Compensação da Ded. Sal.
     # Maternidade"); lançar direto em INSS a Recolher e também compensar no Tipo 10 baixaria o INSS duas vezes.
     # Prorrogação (Empresa Cidadã) e bolsa de estagiária não são reembolsadas pelo INSS.
-    if e_maternidade(d) and not tem(d, "DESC*", "DEDUC*", "PROR*", "EMPREGADOR", "BOLSA*", "ESTAGI*"):
+    if e_maternidade(d) and not tem(d, "DESC*", "DEDUC*", "PROR*", "BOLSA*", "ESTAGI*"):
         return ["BENEF_INSS"], L, "Salário-maternidade reembolsável → conta-ponte (baixa no Tipo 10)", False
     if tem(d, "INSS", "IRRF") and tem(d, "A MAIOR", "DIF*", "DEVOL*", "RESTITUI*"):
         return (["IRRF_REC"] if tem(d, "IRRF") else ["INSS_REC"]), L, "Restituição de retenção a maior", False
     if tem(d, "SALARIO FAMILIA", "SAL FAM*"):
         return ["BENEF_INSS"], L, "Salário-família → conta-ponte até a compensação na guia", False
-    if tem(d, "1 12") and tem(d, "INDENIZ*"):
+    if e_1_12_indenizado(d):
         # Projeção do aviso prévio indenizado: não foi provisionada, nunca baixa a provisão
         return (["FERIAS", "INDENIZ"] if e_ferias(d) else ["INDENIZ", "DECIMO"]), L, \
             "1/12 indenizado do aviso prévio (não provisionado)", False
@@ -1544,14 +1674,21 @@ def classificar_desconto(d, baixa_prov):
     if tem(d, "PENSAO*"): return r(["PENSAO"], "Repasse ao beneficiário", True)
     if tem(d, "SAL FAM*", "SALARIO FAMILIA"):
         return r(["BENEF_INSS"], "Estorno de salário-família pago a maior", True)
+    ir = tem(d, "IRRF", "IMPOSTO DE RENDA", "IR")
+    if e_jcp(d):
+        return (PASSIVO_JCP, ["IRRF_REC"] if ir else [],
+                "IRRF retido sobre os juros sobre o capital próprio" if ir else "Desconto do JCP — definir conta", not ir)
+    if e_aluguel(d) and ir:
+        return PASSIVO_ALUGUEL, ["IRRF_ALUGUEL", "IRRF_REC"], "IRRF retido sobre o aluguel", False
     if tem(d, "INSS"): return r(["INSS_REC"])
     if tem(d, "IRRF", "IMPOSTO DE RENDA", "IR"): return r(["IRRF_REC"])
     if tem(d, "ISS", "ISSQN"): return r(["ISS_REC"], "ISS retido do autônomo", True)
     if tem(d, "ADIANT*", "ADTO", "FERIAS PAGAS") or d in ("VALE", "VALES", "DESC VALE"):
         return r(alvo_adiant(d), "Baixa do adiantamento")
-    if tem(d, "SINDICA*", "ASSISTENCIAL", "CONFEDERATIVA", "NEGOC*"): return r(["SIND_REC"])
+    if tem(d, "ASSISTENCIAL", "ASSISTEN", "NEGOC*"): return r(["ASSIST_REC", "SIND_REC"])
+    if tem(d, "SINDICA*", "CONFEDERATIVA"): return r(["SIND_REC"])
     if tem(d, "EMPREST*", "EMP", "CONSIG*", "CRED TRAB"): return r(["EMPREST"], "Consignado a repassar", True)
-    if tem(d, "ASSOCIAC*"): return r(["REPASSES"], "Mensalidade descontada a repassar", True)
+    if tem(d, "ASSOCIAC*"): return r(["REPASSES", "SIND_REC"], "Mensalidade descontada a repassar", True)
     if tem(d, "PLANO", "ODONTO*", "COPARTICIP*", "ASSISTENCIA MEDICA", "FARMACIA", "SAUDE"):
         return r(["ASSIST"], "Recuperação do custo do benefício")
     if tem(d, "VALE TRANSPORTE", "VT", "MOBILIDADE"): return r(["VT"], "Recuperação do custo do vale-transporte/mobilidade")
@@ -1565,6 +1702,12 @@ def classificar_desconto(d, baixa_prov):
             return r(["BOLSA", "SALARIOS"], "Líquido da rescisão do estagiário já pago — estorna a bolsa repetida na "
                                          "folha", True)
         return r(["BOLSA", "SALARIOS"], "Redução do custo da bolsa-auxílio")
+    if e_1_12_indenizado(d):
+        return r(["FERIAS", "INDENIZ"] if e_ferias(d) else ["INDENIZ", "DECIMO"],
+                 "Redução do 1/12 indenizado do aviso prévio (não provisionado)")
+    if e_ferias_dobro(d): return r(["INDENIZ", "FERIAS", "SALARIOS"], "Redução da dobra de férias")
+    if tem(d, "MULTA*") and tem(d, "TRANSITO"):
+        return r(["MULTA_TRANSITO"], "Ressarcimento da multa de trânsito paga pela empresa")
     if tem(d, "AVISO PREV*", "MULTA", "ESTABILIDADE", "INDENIZ*"):
         return r(["INDENIZ", "SALARIOS"], "Indenização devida pelo empregado", True)
     if e13(d):
@@ -1594,6 +1737,9 @@ def classificar_desconto(d, baixa_prov):
         return r(["SALARIOS"], "Redução do custo de salários")
     if tem(d, *TERMOS_SALARIO) and not tem(d, "SALDO"):
         return r(["SALARIOS"], "Desconto de natureza salarial — reduz o custo de salários (confirme)", True)
+    if e_rpa(d):
+        return r(["ADIANT_TERC"], "Outros descontos do autônomo: baixa de adiantamento a terceiros/fornecedores "
+                                  "— confirme", True)
     return r([], "Desconto sem regra — definir conta manualmente", True)
 
 
@@ -1605,9 +1751,12 @@ def classificar_informativa(d, tipo, baixa_prov=False):
         return [], [], "Base/dedução de base — não gera lançamento", True
     if not e_fgts(d):
         return [], [], "Informativa sem FGTS na descrição — não integrar", True
-    multa = tem(d, "40%", "20%")
+    if tem(d, "MES") and tem(d, "ANTERIOR", "ANT"):
+        return [], [], "FGTS do mês anterior — já integrado na competência dele, não integrar", True
+    # 20% do contrato Verde e Amarelo é depósito mensal antecipado da indenização: encargo de FGTS
+    multa = tem(d, "40%", "20%") and not tem(d, "VERDE")
     dre = ["INDENIZ", "FGTS"] if multa else ["FGTS"]
-    if baixa_prov and not multa and not tem(d, "INDENIZ*"):
+    if baixa_prov and not multa and not tem(d, "INDENIZ*") and not e_1_12_indenizado(d):
         if e13(d):
             dre = ["P_FGTS_13", "FGTS"]
         elif e_ferias(d):
@@ -1622,15 +1771,20 @@ def classificar_informativa(d, tipo, baixa_prov=False):
 # Natureza específica: (naturezas, contas que ela aceita, contas quando a descrição indica outra coisa)
 NAT_ESPECIFICAS = [
     ((1003, 1004), ("HE",), ("HE", "SALARIOS")),
-    ((1015, 1016, 1017, 1023, 1024), ("FERIAS", "P_PROV_FER"), ("FERIAS", "SALARIOS")),
+    ((1015, 1016, 1017, 1023), ("FERIAS", "P_PROV_FER"), ("FERIAS", "SALARIOS")),
+    ((1024,), ("INDENIZ", "FERIAS", "P_PROV_FER"), ("INDENIZ", "FERIAS", "SALARIOS")),   # férias em dobro
     ((1040,), ("SALARIOS",), ("SALARIOS",)),                                   # licença-prêmio gozada
     ((1041,), ("INDENIZ",), ("INDENIZ", "SALARIOS")),                          # licença-prêmio indenizada
     ((1207,), ("COMISSOES", "PREMIOS"), ("COMISSOES", "PREMIOS", "SALARIOS")),
-    ((1210, 1211, 1213, 1300, 2501), ("PREMIOS",), ("PREMIOS", "SALARIOS")),
+    ((1210, 1211, 1213, 2501), ("PREMIOS",), ("PREMIOS", "SALARIOS")),
+    ((1300,), ("PLR", "PREMIOS", "LUCROS_DIST"), ("PLR", "PREMIOS", "SALARIOS")),
     ((1350, 1352), ("BOLSA",), ("BOLSA", "SALARIOS")),
     ((1409,), ("BENEF_INSS",), ("BENEF_INSS",)),
-    ((1406, 1407, 1411, 1603, 1619, 1620, 1621, 1629, 1650, 1899), ("OUTROS_BENEF", "TREIN"),
-     ("OUTROS_BENEF", "SALARIOS")),
+    ((1406,), ("CRECHE", "OUTROS_BENEF"), ("CRECHE", "OUTROS_BENEF", "SALARIOS")),
+    ((1603,), ("AJUDA_CUSTO", "HOME_OFFICE", "OUTROS_BENEF", "TREIN"), ("AJUDA_CUSTO", "OUTROS_BENEF", "SALARIOS")),
+    ((1620,), ("KM", "OUTROS_BENEF"), ("KM", "OUTROS_BENEF", "SALARIOS")),
+    ((1650,), ("DIARIAS", "OUTROS_BENEF"), ("DIARIAS", "OUTROS_BENEF", "SALARIOS")),
+    ((1407, 1411, 1619, 1621, 1629, 1899), ("OUTROS_BENEF", "TREIN"), ("OUTROS_BENEF", "SALARIOS")),
     ((1801, 1806, 1807, 1808, 1809, 9241, 9242, 9243, 9244), ("ALIM",), ("ALIM",)),
     ((1810, 9216), ("VT",), ("VT",)),
     ((3501,), ("SERV_PF",), ("SERV_PF", "SALARIOS")),
@@ -1642,12 +1796,13 @@ NAT_ESPECIFICAS = [
     ((6004, 6006, 6007), ("FERIAS", "INDENIZ", "P_PROV_FER"), ("FERIAS", "INDENIZ")),
     ((6003, 6101, 6102, 6104, 6106, 6107, 6119, 6129, 6901, 6904), ("INDENIZ",), ("INDENIZ", "SALARIOS")),
     ((9201,), ("INSS_REC",), ("INSS_REC",)),
-    ((9203,), ("IRRF_REC",), ("IRRF_REC",)),
+    ((9203,), ("IRRF_REC", "IRRF_ALUGUEL"), ("IRRF_REC",)),
     ((9213,), ("PENSAO",), ("PENSAO",)),
     ((9219,), ("ASSIST",), ("ASSIST",)),
     ((9250,), ("SEGURO", "ASSIST"), ("SEGURO", "ASSIST")),
     ((9253, 9254, 9255), ("EMPREST",), ("EMPREST",)),
-    ((9230, 9231, 9232, 9233), ("SIND_REC", "REPASSES"), ("SIND_REC",)),
+    ((9230, 9231, 9233), ("SIND_REC", "REPASSES", "ASSIST_REC"), ("SIND_REC",)),
+    ((9232,), ("ASSIST_REC", "SIND_REC", "REPASSES"), ("ASSIST_REC", "SIND_REC")),
     ((9258,), ("ASSIST", "REPASSES", "ALIM", "VT", "SEGURO"), ("REPASSES",)),
     ((9221,), ("ADIANT_FER", "FERIAS", "P_PROV_FER"), ("ADIANT_FER", "ADIANT_SAL")),
 ]
@@ -1658,10 +1813,13 @@ NAT_SALARIAIS = {1000, 1009, 1011, 1012, 1050, 1099, 1202, 1203, 1205, 1206, 120
 # Verba informativa ou paga pelo INSS (auxílio-doença, serviço militar, maternidade paga pela Previdência)
 NAT_INFORMATIVAS = {9905, 9908, 9910, 9911, 9930, 9931, 9932, 9933, 9939, 9989}
 # Contas do mecanismo de pagamento (adiantamento, troco, líquido): valem com qualquer natureza
-MECANICAS = {"ADIANT_SAL", "ADIANT_13", "ADIANT_FER", "SAL_PAGAR", "PROLAB_PAGAR", "RESC_PAGAR", "FER_PAGAR"}
+MECANICAS = {"ADIANT_SAL", "ADIANT_13", "ADIANT_FER", "SAL_PAGAR", "DEC_PAGAR", "PROLAB_PAGAR", "RESC_PAGAR", "FER_PAGAR"}
 INC_MAT_REEMBOLSO = {"21", "22"}            # INSS: salário-maternidade pago pela empresa e deduzido na guia
 INC_MAT_EMPRESA = {"11", "12", "15", "16"}  # INSS: prorrogação (Empresa Cidadã / IN 2.185), custo da empresa
 INC_INSS_RETIDO = {"31", "32", "34", "35"}  # INSS descontado do segurado (e SEST/SENAT)
+# Benefício de natureza genérica cuja descrição indica a conta específica ("HOME OFFICE" vem como ajuda de custo)
+BENEF_PELA_DESCRICAO = (("HOME_OFFICE", ("HOME OFFICE", "TELETRAB*")), ("CRECHE", ("CRECHE*",)),
+                        ("KM", ("QUILOMETR*", "KM")), ("DIARIAS", ("DIARIA*",)), ("AJUDA_CUSTO", ("AJUDA DE CUSTO",)))
 INC_IRRF_RETIDO = {"31", "32", "33", "34", "35"}
 
 
@@ -1701,7 +1859,7 @@ def _retencao_confirmada(reg, alvo):
 def aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov):
     """Confere a conta indicada pela descrição com a natureza eSocial da rubrica (proventos e descontos).
     Natureza específica que diverge da descrição define a conta e manda para revisão. Retorna (deb, cred, obs, rev)."""
-    if not reg or not reg.get("natureza") or tipo not in ("Provento", "Desconto"):
+    if not reg or not reg.get("natureza") or tipo not in ("Provento", "Desconto") or not (deb or cred):
         return deb, cred, obs, rev
     nat = reg["natureza"]
     rot = f"natureza eSocial {cortar(txt_cel(reg.get('nat_desc')) or str(nat), 60)}"
@@ -1711,7 +1869,7 @@ def aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov):
         return deb, cred, obs, rev           # estorno/devolução do desconto: volta para a conta do desconto
     def troca(novo, msg):
         novo = list(novo)
-        if baixa_prov and novo[0] in ("FERIAS", "DECIMO") and not (tem(d, "1 12") and tem(d, "INDENIZ*")):
+        if baixa_prov and novo[0] in ("FERIAS", "DECIMO") and not e_1_12_indenizado(d):
             novo = ["P_PROV_FER" if novo[0] == "FERIAS" else "P_PROV_13"] + novo
         if tipo == "Provento":
             return novo, (cred or passivo_secao(d)), msg, True
@@ -1742,6 +1900,10 @@ def aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov):
     if atual in ("FERIAS", "DECIMO", "P_PROV_FER", "P_PROV_13") and padrao[0] in ("PREMIOS", "COMISSOES", "HE", "SALARIOS"):
         return deb, cred, obs, rev           # a competência (férias/13º) vem da descrição
     pela_desc = f"pela descrição seria {ALVOS[atual][1]}" if atual in ALVOS else "sem regra pela descrição"
+    if "OUTROS_BENEF" in padrao:
+        esp = next((a for a, termos in BENEF_PELA_DESCRICAO if tem(d, *termos)), None)
+        if esp:
+            padrao = [esp] + [p for p in padrao if p != esp]
     return troca(padrao, f"Conta pela {rot} ({pela_desc}) — confirme")
 
 
@@ -1795,7 +1957,11 @@ def inferir_item_empresa(d):
     return nat, ("13" if e13(d) else "F" if tem(d, "FERIAS") else "M")
 
 
-def classificar_item_empresa(codigo, d, baixa_prov, filantropica=False):
+def classificar_item_empresa(codigo, d, baixa_prov, filantropica=False, prov_pis=None):
+    """prov_pis: a empresa provisiona PIS (Tipos 5/6 com o item de PIS); sem isso o PIS de férias/13º vai para
+    despesa, porque a provisão de PIS nunca foi constituída."""
+    if prov_pis is None:
+        prov_pis = filantropica
     cat = ITENS_EMPRESA.get(codigo)
     if cat and confere(d, norm(cat[0])):
         _, nat, comp = cat
@@ -1806,7 +1972,8 @@ def classificar_item_empresa(codigo, d, baixa_prov, filantropica=False):
                   else f"Inferido — item {codigo} fora do catálogo")
     sfx = {"F": "FER", "13": "13"}.get(comp)
     # o 13º indenizado (projeção do aviso prévio) não foi provisionado: o INSS sobre ele vai para despesa
-    prov = bool(baixa_prov and sfx and nat in ("INSS", "SENAI", "PIS", "ISENCAO") and not tem(d, "INDENIZ*"))
+    prov = bool(baixa_prov and sfx and (nat in ("INSS", "SENAI", "ISENCAO") or (nat == "PIS" and prov_pis))
+                and not tem(d, "INDENIZ*"))
     if nat in ("INSS", "INSS_SOCIO", "AUTONOMO", "SENAI"):
         deb, cred = ([f"P_INSS_{sfx}", f"P_PROV_{sfx}"] if prov else ["INSS"]), ["INSS_REC"]
     elif nat == "PIS":
@@ -1816,7 +1983,8 @@ def classificar_item_empresa(codigo, d, baixa_prov, filantropica=False):
     elif nat == "CPRB":
         deb, cred = ["CPRB_DED"], ["CPRB_REC", "INSS_REC"]
     elif nat == "SIND_PATRONAL":
-        deb, cred = ["SIND_PAT", "TAXAS_DIV"], ["SIND_PAT_REC", "SIND_REC"]
+        # sem conta própria de contribuição sindical patronal, vai para o INSS patronal
+        deb, cred = ["SIND_PAT", "INSS"], ["SIND_PAT_REC", "SIND_REC"]
     elif nat == "DEDUCAO":
         deb, cred = ["INSS_REC"], ["BENEF_INSS"]
     elif nat == "ISENCAO" and filantropica:
@@ -2612,13 +2780,16 @@ desenhar_passos(ph_passos, 3)
 
 # ---------- Classificação (regras) ----------
 regras = []
+prov_pis = filant or any(i["secao"] in ("Provisão de Férias", "Provisão de 13º") and tem(norm(i["descricao"]), "PIS")
+                         for i in itens)
 for it in itens:
     d, sec = norm(it["descricao"]), it["secao"]
     k = it["sep_cod"] or SEP_SEM
     prefixo, nat, reg = mapa_grupos[k], None, None
+    liq = passivo_secao(d)
     if sec == "Empresa":
         tipo = "Item (Empresa)"
-        deb, cred, obs, rev, origem, nat = classificar_item_empresa(it["codigo"], d, baixa_prov, filant)
+        deb, cred, obs, rev, origem, nat = classificar_item_empresa(it["codigo"], d, baixa_prov, filant, prov_pis)
     elif sec == "Outras Informações":
         tipo = "Item (Outras Informações)"
         deb, cred, obs, rev, origem, nat = classificar_item_outras(it["codigo"], d)
@@ -2642,10 +2813,11 @@ for it in itens:
         else:
             deb, cred, obs, rev = classificar_provento(d, baixa_prov)
         deb, cred, obs, rev = aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov)
+        deb, cred, liq = ajustar_passivo(tipo, d, sec, reg, deb, cred)
     if grupo_socio and (e_socio(d) or nat == "INSS_SOCIO" or (nat == "ISENCAO" and tem(d, "PRO LAB*"))):
         prefixo = grupo_socio
     regras.append(dict(it=it, d=d, sec=sec, k=k, prefixo=prefixo, tipo=tipo, origem=origem,
-                       deb=deb, cred=cred, obs=obs, rev=rev, nat=nat,
+                       deb=deb, cred=cred, obs=obs, rev=rev, nat=nat, liq=liq,
                        natureza=txt_cel(reg.get("nat_desc")) if reg else ""))
 
 n_isencao_ign = sum(1 for r in regras if r["nat"] == "ISENCAO") if not filant else 0
@@ -2664,28 +2836,59 @@ for r in regras:
     for a in r["deb"] + r["cred"]:
         pares.setdefault(Resolvedor.chave(a, r["prefixo"]), (a, r["prefixo"]))
 cfg_contas = st.session_state.setdefault("cfg_contas", {})
+
+
+def _achada(a, g):
+    return bool(base_res.sugestao(a, g) or cfg_contas.get(Resolvedor.chave(a, g)))
+
+
+# Conta sem sugestão só falta de verdade quando nenhuma conta seguinte da regra (fallback) foi encontrada
+usa_fallback, faltam = {}, set()
+for r in regras:
+    for cadeia in (r["deb"], r["cred"]):
+        for n_, a in enumerate(cadeia):
+            if _achada(a, r["prefixo"]):
+                break
+            fb = next((b for b in cadeia[n_ + 1:] if _achada(b, r["prefixo"])), None)
+            if fb:
+                usa_fallback.setdefault(Resolvedor.chave(a, r["prefixo"]), ALVOS[fb][1])
+            else:
+                faltam.add(Resolvedor.chave(a, r["prefixo"]))
 linhas_map = []
 for chave, (a, g) in sorted(pares.items()):
     sug = base_res.sugestao(a, g)
     inf = base_res.info.get(chave, {})
+    sem = ("❌ não encontrada" if chave in faltam
+           else f"— sem conta própria: usa {usa_fallback[chave]}" if chave in usa_fallback
+           else "— não usada (outra conta da regra foi encontrada)")
     linhas_map.append({
         "Chave": chave, "Alvo": ALVOS[a][1],
         "Escopo": f"grupo {g}" if ALVOS[a][0] == G else ESCOPO_ROTULO[ALVOS[a][0]],
-        "Sugerida": sug[0] if sug else "", "Descrição sugerida": sug[1] if sug else "❌ não encontrada",
+        "Sugerida": sug[0] if sug else "", "Descrição sugerida": sug[1] if sug else sem,
         "Como foi achada": ("⚠️ " if inf.get("como") in COMO_FRACO else "") + inf.get("como", ""),
         "Empatou com": ", ".join(f"{x} {d}" for x, d in inf.get("empate", [])),
         "Conta definida": cfg_contas.get(chave, ""),
     })
 df_map = pd.DataFrame(linhas_map)
-n_nf = int(((df_map["Sugerida"] == "") & (df_map["Conta definida"] == "")).sum())
-n_conf = int((((df_map["Como foi achada"].str.startswith("⚠️")) | (df_map["Empatou com"] != ""))
-              & (df_map["Conta definida"] == "")).sum())
-with st.expander(f"Contas encontradas no plano — {n_nf} sem conta definida, {n_conf} para confirmar",
-                 expanded=bool(n_nf or n_conf)):
+opcional = pd.Series(False, index=df_map.index) if filant else (
+    (df_map["Alvo"] == ALVOS["PIS"][1]) & (df_map["Sugerida"] == "") & (df_map["Conta definida"] == ""))
+df_map.loc[opcional, "Descrição sugerida"] = "— não usada: empresa sem PIS s/ folha (informe só se recolher)"
+n_nf = int(((df_map["Sugerida"] == "") & (df_map["Conta definida"] == "") & ~opcional
+            & df_map["Chave"].isin(faltam)).sum())
+confirmar = (df_map["Como foi achada"].str.startswith("⚠️") | (df_map["Empatou com"] != "")) & (df_map["Conta definida"] == "")
+n_conf = int(confirmar.sum())
+ordem_map = (~((df_map["Descrição sugerida"] == "❌ não encontrada") & (df_map["Conta definida"] == ""))).astype(int) \
+    + (~confirmar).astype(int)
+df_map = df_map.assign(_o=ordem_map).sort_values("_o", kind="stable").drop(columns="_o").reset_index(drop=True)
+rotulo_map = ("✅ todas encontradas" if not (n_nf or n_conf)
+              else ", ".join(x for x in (f"{n_nf} sem conta definida" if n_nf else "",
+                                          f"{n_conf} para confirmar" if n_conf else "") if x))
+with st.expander(f"Contas encontradas no plano — {rotulo_map}", expanded=bool(n_nf or n_conf)):
     st.caption("O app procura cada conta no plano da empresa pelo nome (com as abreviações usuais), pelos grupos "
                "acima dela, pelo lado do balanço e pelo referencial ECF — sem depender do plano padrão. "
                "'Como foi achada' com ⚠️ ou 'Empatou com' preenchido: confira. Onde aparecer '❌ não encontrada', "
                "informe o código reduzido na coluna 'Conta definida' (também serve para trocar uma sugestão). "
+               "'Sem conta própria': o plano não tem essa conta e a rubrica usa a conta seguinte da regra. "
                "Os valores ficam na configuração salva da empresa.")
     ed_map = st.data_editor(df_map, key=f"map_{md5(df_map.to_json())}", hide_index=True,
                             disabled=[c for c in df_map.columns if c != "Conta definida"],
@@ -2713,6 +2916,16 @@ st.caption("🔒 Contas de colaborador protegidas contra itens patronais: " + ("
 
 # ---------- Resolução ----------
 ST_OK, ST_REV, ST_PEND, ST_NAO, ST_MAN = "✅ OK", "⚠️ Revisar", "❌ Pendente", "⏭️ Não integrar", "📝 Manual"
+OBS_SEM_PIS = ("PIS s/ folha não integrado: o plano não tem despesa de PIS sobre a folha (só entidade sem fins "
+               "lucrativos ou condomínio recolhe). Se a empresa recolhe, informe a conta 'PIS s/ Folha' no Passo 2.")
+
+
+def e_pis_folha(r):
+    return ((r["sec"] == "Empresa" and r["nat"] == "PIS")
+            or (r["sec"] == "Outras Informações" and r["nat"] == "COMP_PIS")
+            or (r["sec"] in ("Provisão de Férias", "Provisão de 13º") and tem(r["d"], "PIS")))
+
+
 linhas = []
 for r in regras:
     it, sec = r["it"], r["sec"]
@@ -2737,7 +2950,10 @@ for r in regras:
         falta_conta = (not dc) if r["tipo"] == "Provento" else (not cc_)
     else:
         falta_conta = not dc or not cc_
-    if not r["deb"] and not r["cred"]:
+    pis_fora = not filant and e_pis_folha(r) and not res.conta("PIS", r["prefixo"])
+    if pis_fora:
+        status = ST_NAO
+    elif not r["deb"] and not r["cred"]:
         status = ST_PEND if (sec in SECOES_CATALOGO and r["nat"] != "ISENCAO") else ST_NAO
     elif tipo_int is None:
         status = ST_MAN
@@ -2748,7 +2964,7 @@ for r in regras:
         status = ST_REV
     else:
         status = ST_OK
-    exportar_ok = bool(not falta_conta and tipo_int)
+    exportar_ok = bool(not falta_conta and tipo_int and status != ST_NAO)
     conta_liq = ""
     if multi_row:
         if r["tipo"] == "Provento":
@@ -2756,7 +2972,7 @@ for r in regras:
         else:
             dc, dd = NULO, ""
     elif r["tipo"] in ("Provento", "Desconto"):
-        conta_liq = res.resolver(passivo_secao(r["d"]), r["prefixo"])[0]
+        conta_liq = res.resolver(r["liq"], r["prefixo"])[0]
     linhas.append({
         "Status": status, "Seção": sec, "Tipo Integração": str(tipo_int) if tipo_int else "—",
         "Separador": r["k"], "Nome do separador": it["sep_nome"] or NOME_PADRAO_SEM_SEPARADOR,
@@ -2765,7 +2981,7 @@ for r in regras:
         "Tipo": r["tipo"], "Origem do tipo": r["origem"], "Natureza eSocial": r["natureza"],
         "Débito": dc, "Desc. Débito": dd,
         "Crédito": cc_, "Desc. Crédito": cd, "Conta Líquido": conta_liq,
-        "Observação": " | ".join([r["obs"]] + alertas).strip(" |"),
+        "Observação": OBS_SEM_PIS if pis_fora else " | ".join([r["obs"]] + alertas).strip(" |"),
         "Exportar": exportar_ok,
     })
 df = pd.DataFrame(linhas)
@@ -2899,9 +3115,18 @@ else:
         for i_ in out.index[dif]:
             mudancas.setdefault(i_, {})[c_] = out.at[i_, c_]
             mudou = True
+            # conta informada numa rubrica sem conta vale para a mesma rubrica, no mesmo lado, nos outros cálculos
+            if c_ in ("Débito", "Crédito") and txt_cel(out.at[i_, c_]) and not txt_cel(base.at[i_, c_]):
+                irmas = base.index[(base["Código"] == base.at[i_, "Código"]) & (base["Tipo"] == base.at[i_, "Tipo"])
+                                   & (base["Separador"] == base.at[i_, "Separador"])
+                                   & (base[c_].map(txt_cel) == "") & (base.index != i_)]
+                for j_ in irmas:
+                    if c_ not in mudancas.get(j_, {}):
+                        mudancas.setdefault(j_, {})[c_] = out.at[i_, c_]
     if mudou:
         ed = aplicar_mudancas()
-st.caption("Edite Débito, Crédito, Descrição Lançamento ou Exportar aqui (vale para este lote). Para trocar uma conta em "
+st.caption("Edite Débito, Crédito, Descrição Lançamento ou Exportar aqui (vale para este lote). A conta informada numa "
+           "rubrica sem conta vale também para a mesma rubrica nos outros cálculos. Para trocar uma conta em "
            "todas as rubricas, use 'Contas do plano usadas nos lançamentos' no Passo 2. Todas as colunas estão na "
            "planilha de conferência (Passo 4).")
 
@@ -2913,7 +3138,7 @@ manuais = ed[ed["Status"] == ST_MAN]
 # Σ proventos − Σ descontos = saldo da conta de líquido (o líquido da folha). Nenhuma rubrica com
 # valor (provento/desconto) pode ficar fora do arquivo.
 no_arquivo = ed["Exportar"] & (ed["Validação"] == "")
-fora = ed[e_vd & ~no_arquivo]
+fora = ed[e_vd & ~no_arquivo & (ed["Status"] != ST_NAO)]
 furam = ed[e_vd & no_arquivo & ed.apply(_fura_liquido, axis=1)]
 contas_liq = sorted({txt_cel(x) for x in ed.loc[e_vd & no_arquivo, "Conta Líquido"]} - {""})
 nomes_liq = " e ".join(f"{c} {caixa_mista(res.desc.get(c, ''))}" for c in contas_liq) or "a conta de líquido"
@@ -2921,7 +3146,7 @@ forcar = False
 with ph_liq:
     if not fora.empty:
         st.error(f"❌ O líquido não fecha: {len(fora)} provento(s)/desconto(s) sem conta ficariam fora do arquivo "
-                 "(filtro 'Sem conta ou com erro'). Defina a conta no Passo 2 · Contas do plano.")
+                 "(filtro 'Sem conta ou com erro'). Informe a conta na tabela abaixo ou no Passo 2.")
         forcar = st.checkbox("Exportar mesmo assim (o líquido não fechará)", key="w_forcar")
     elif modo_multi:
         st.success("✅ Partidas múltiplas: proventos só com débito, descontos só com crédito e o líquido lançado "
@@ -2997,7 +3222,7 @@ if modo_multi:
         st.error("❌ Partidas múltiplas: selecione ao menos um item de líquido na barra lateral.")
     if liq_sem_conta:
         st.error("❌ Sem conta para o(s) item(ns) de líquido: " + "; ".join(liq_sem_conta)
-                 + ". Informe 'Salários a Pagar' (e Pró-labore/Férias a Pagar, se usar) no Passo 2.")
+                 + ". Informe 'Salários a Pagar' (e Pró-labore/13º/Férias a Pagar, se usar) no Passo 2.")
 n = len(exp)
 
 evento = pd.DataFrame({
