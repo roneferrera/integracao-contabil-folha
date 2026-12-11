@@ -7,9 +7,13 @@ Motor 100% determinístico (regex + regras de substring). Sem IA, sem APIs, sem 
   ("Provisão de Férias > INSS", "Obrigações Trabalhistas > Salários"), pelo lado do balanço (no Passivo o
   "a pagar/a recolher" fica implícito) e pelo código do referencial da RFB (ECF), quando o plano tem.
   Conta achada só pelo grupo, pelo referencial ou empatada com outra vai para "Revisar".
-- Exportação no layout de importação da Domínio (1 lançamento por rubrica/item):
-    evento  -> lançamento (tabela FOINTEGCONT): Código Sequencial = código da rubrica/item,
-               Descrição = "código - descrição" (caixa mista, máx. 40 caracteres)
+- Exportação no layout de importação da Domínio, em dois formatos (descrições em maiúsculas, máx. 40 caracteres):
+    agrupado (modelo da empresa padrão 9995, padrão) = um lançamento por tema: as rubricas do mesmo Tipo,
+               separador, tema e contas entram no mesmo lançamento ("EMPRÉSTIMO CONSIGNADO", "PLANO DE SAÚDE",
+               "INSS DESCONTADO"...), com Código Sequencial 1, 2, 3... Proventos e descontos nunca se misturam.
+               Os itens das abas Empresa, Provisão e Outras Informações continuam um por item.
+    um por rubrica = Código Sequencial = código da rubrica/item, Descrição = "CÓDIGO - DESCRIÇÃO".
+    evento  -> lançamento (tabela FOINTEGCONT)
     integra -> vínculo da rubrica/item ao seu lançamento (tabela FOINTEGCONTEVE)
   Arquivos TXT da importação via tabela (TAB, sem cabeçalho, Windows-1252). A importação grava 0 em campo
   numérico vazio lido do arquivo; o lado sem conta (partidas múltiplas) só fica em branco com o campo em
@@ -24,18 +28,25 @@ Motor 100% determinístico (regex + regras de substring). Sem IA, sem APIs, sem 
 - Dois modos:
     * Pendências: lê o relatório "Rubricas/Itens não configurados"
     * Todos os eventos cadastrados: usa só o Cadastro geral de rubricas + Plano de contas
-- "Usar a mesma configuração da folha normal para Férias/Rescisão" (igual à Domínio):
+- "Usar a mesma configuração da folha normal para Férias/Rescisão" (igual à Domínio; vem marcado):
     marcado    = o Tipo 3/4 não é gerado; os itens usam o lançamento da Folha (Tipo 1).
                  Rubricas exclusivas de Férias/Rescisão (que não existem na Folha) podem permanecer
                  no próprio Tipo 3/4 (opção "Manter exclusivas"), como a Domínio grava.
-    desmarcado = Tipo 3/4 próprio com a mesma classificação por natureza da Folha. Como na integração real
-                 da Domínio, o cálculo passa por Salários a Pagar: a 937 leva o líquido das férias para
-                 Adiantamento de Férias e a 51 leva o líquido da rescisão para Rescisões a Pagar.
-- 13º Salário a Pagar: quando o plano tem a conta, as rubricas do cálculo de 13º (adiantamento e integral, com
-  INSS/IRRF/pensão/adiantamento descontados) passam por ela no lugar de Salários a Pagar, e os líquidos de 13º das
-  partidas múltiplas também. O 13º pago em outro cálculo fica no passivo daquele cálculo: rescisão/resilição/
-  aviso (a 51 transfere o líquido), férias (a 937) e folha mensal (diferença/complemento do 13º, CCT,
-  retroativo, antecipação salarial, 13º mensal, intermitente, Verde e Amarelo).
+                 O cálculo passa por Salários a Pagar: a 937 baixa o Adiantamento de Férias e a 51 leva o
+                 líquido da rescisão para Rescisões a Pagar.
+    desmarcado = Tipo 3/4 próprio com a mesma classificação por natureza da Folha e o passivo do próprio
+                 cálculo: Férias a Pagar no Tipo 3 e Rescisões a Pagar no Tipo 4 (sem a conta, Salários a Pagar).
+                 Na folha, a 937 (e afins) baixa o Adiantamento de Férias contra Férias a Pagar; a 51 não
+                 integra, porque o líquido da rescisão já está em Rescisões a Pagar.
+- 13º Salário a Pagar (como na 9995, do jeito das férias): as rubricas do cálculo de 13º passam por Salários a
+  Pagar, e o item Líquido 13º (o líquido do 13º integral) transfere o líquido para 13º Salário a Pagar
+  (D Salários a Pagar × C 13º a Pagar), quando o plano tem a conta. A 1ª parcela fica em Salários a Pagar. Em
+  partidas múltiplas o item Líquido 13º credita direto 13º a Pagar.
+- Consignado e plano de saúde (modelo 9995): consignado e Crédito do Trabalhador (naturezas 9253/9254) creditam
+  Empréstimos Consignados a Repassar e os estornos debitam a mesma conta; o empréstimo do próprio empregador
+  (natureza 9255) vai para Empréstimos a Empregados (Ativo), e sem essa conta no plano usa o consignado e pede
+  revisão. Plano de saúde, odontológico, coparticipação e Domínio Benefícios Saúde recuperam a despesa de
+  Assistência Médica; farmácia e supermercado ficam em lançamentos próprios de convênio.
 - Provisão (Tipos 5/6): férias e 13º pagos (e o FGTS/INSS sobre eles) baixam a provisão; o "Valor Estorno
   Provisão" da Domínio é ajuste do saldo da provisão, não a baixa das férias pagas. O 1/12 indenizado do aviso e a
   dobra de férias não foram provisionados: vão para despesa (a dobra em Indenizações Trabalhistas).
@@ -45,7 +56,8 @@ Motor 100% determinístico (regex + regras de substring). Sem IA, sem APIs, sem 
 - Entidade filantrópica: gera também os itens de isenção (25 a 36) como estorno do INSS patronal.
 - PIS sobre a folha (itens de PIS da Empresa, da Provisão e das compensações): só é integrado em entidade
   filantrópica ou quando o plano tem conta de despesa de PIS s/ folha; nas demais empresas fica em "Não integrar".
-- Conferências: chave única do lançamento (empresa+separador+código+tipo), uma rubrica por lançamento
+- Código da empresa: obrigatório e digitado pelo usuário (o código do cadastro/relatório não é usado).
+- Conferências: chave única do lançamento (empresa+separador+código+tipo), cada rubrica em um só lançamento
   em cada empresa+separador+tipo, verificação do líquido e conformidade com FOINTEGCONT/FOINTEGCONTEVE.
 
 Executar:
@@ -94,13 +106,20 @@ SECOES_TIPO1 = ("Folha Normal", "Adiantamento", "13º Salário")
 # Itens de Líquido do Tipo 1 (FOINTEGCONTITENS): código -> (descrição, contas candidatas em ordem)
 LIQUIDOS = {
     -1: ("Líquido Folha", ["SAL_PAGAR"]), -2: ("Líquido Adiantamento", ["SAL_PAGAR"]),
-    -3: ("Líquido Adiantamento 13º", ["DEC_PAGAR", "SAL_PAGAR"]), -4: ("Líquido 13º", ["DEC_PAGAR", "SAL_PAGAR"]),
+    -3: ("Líquido Adiantamento 13º", ["SAL_PAGAR"]), -4: ("Líquido 13º", ["DEC_PAGAR", "SAL_PAGAR"]),
     -5: ("Líquido Empregador", ["PROLAB_PAGAR", "SAL_PAGAR"]), -6: ("Líquido Autônomo", ["AUTON_PAGAR", "SAL_PAGAR"]),
     -7: ("Líquido Férias", ["FER_PAGAR", "SAL_PAGAR"]),
     -15: ("Líquido Participação Lucro", ["SAL_PAGAR"]), -16: ("Líquido RPA", ["AUTON_PAGAR", "SAL_PAGAR"]),
     -17: ("Líquido Resilição Professor", ["SAL_PAGAR"]), -18: ("Líquido Convocação Intermitente", ["SAL_PAGAR"]),
 }
 LIQUIDOS_PADRAO = [-1, -2, -3, -4, -5, -7]
+# Duas contas: o item Líquido 13º (13º integral) transfere o líquido de Salários a Pagar para 13º Salário a Pagar
+COD_LIQ_13 = -4
+NOME_LIQ_13 = "13º SALÁRIO A PAGAR"
+FORMATO_GRUPO = "Agrupado por tema (modelo 9995)"
+FORMATO_RUBRICA = "Um lançamento por rubrica"
+FORMATOS = [FORMATO_GRUPO, FORMATO_RUBRICA]
+TIPOS_AGRUPADOS = (1, 3, 4)               # rubricas; os itens (Tipos 2, 5, 6 e 10) seguem um por item
 
 ABA_INTEGRA, ABA_EVENTO = "integra", "evento"
 COL_TIPO = ("Tipo da Integração (1 - Folha mensal; 2 - Empresa; 3 - Férias; 4 - Rescisao; "
@@ -365,7 +384,7 @@ def cortar(txt: str, lim: int = LIM_DESC_EVENTO) -> str:
 
 
 def descricao_lancamento(codigo, descricao) -> str:
-    return cortar(f"{codigo} - {caixa_mista(descricao)}")
+    return cortar(f"{codigo} - {caixa_mista(descricao)}".upper())
 
 # =====================================================================
 # 2. PLANO DE CONTAS GENÉRICO
@@ -851,6 +870,9 @@ ALVOS = {
         (["ANTECIPAC*", "SALARI*"], ["13O", "13A", "13", "DECIMO*", "FERIAS"])]),
     "ADIANT_13": (AT, "Adiantamento de 13º", _13(["ADIANTAMENTO*"]) + _13(["ANTECIPAC*"])),
     "ADIANT_FER": (AT, "Adiantamento de Férias", [(["ADIANTAMENTO*", "FERIAS"], []), (["ANTECIPAC*", "FERIAS"], [])]),
+    "EMPREST_EMPREG": (AT, "Empréstimos a Empregados", [
+        (["EMPRESTIMO*", "EMPREGADO*"], []), (["EMPRESTIMO*", "FUNCIONARIO*"], []),
+        (["EMPRESTIMO*", "COLABORADOR*"], []), (["MUTUO*", "EMPREGADO*"], [])]),
     "ADIANT_TERC": (AT, "Adiantamentos a Terceiros/Fornecedores", [
         (["ADIANTAMENTO*", "AUTONOM*"], []), (["ADIANTAMENTO*", "TERCEIROS"], []),
         (["ADIANTAMENTO*", "FORNECEDOR*"], [])]),
@@ -1527,9 +1549,10 @@ def e_socio(d):
     return tem(d, "EMPREGADOR") and tem(d, "INSS", "IRRF", "TROCO", "ESTOURO", "ADTO", "ADIANT*")
 
 
-# 13º pago fora do cálculo de 13º: fica no passivo do cálculo em que é pago. Rescisão, resilição e aviso prévio
-# (a 51 transfere o líquido), férias (a 937) e folha mensal: diferença/complemento do 13º (natureza 5005, pago na
-# folha de dezembro/janeiro), CCT, retroativo, antecipação salarial, 13º mensal, intermitente e Verde e Amarelo
+# Rubricas do cálculo de 13º (o líquido delas vai para 13º a Pagar pelo item Líquido 13º). O 13º pago em outro
+# cálculo fica no passivo dele: rescisão, resilição e aviso prévio (a 51 transfere o líquido), férias (a 937) e folha
+# mensal: diferença/complemento do 13º (natureza 5005), CCT, retroativo, antecipação salarial, 13º mensal,
+# intermitente e Verde e Amarelo
 FORA_DO_CALCULO_13 = ("RESC*", "RESILIC*", "AVISO*", "1 12", "INDEN*", "PROPORC*", "DIF*", "PARC*", "CCT",
                       "RETRO*", "ALTERAC*", "ANTECIP*", "ANTEC", "ANT", "MENS*", "MEN", "INTERMITENT*", "VERDE")
 NAT_FORA_DO_CALCULO_13 = {5005, 6001, 6002}
@@ -1541,13 +1564,18 @@ def e_calculo_13(d, nat=None):
             and nat not in NAT_FORA_DO_CALCULO_13)
 
 
-def passivo_secao(d, sec=None, nat=None):
-    """Conta de passagem do cálculo. Férias e Rescisão também passam por Salários a Pagar, como a Domínio integra:
-    o líquido das férias sai pela 937 (Adiantamento de Férias) e o da rescisão pela 51 (Rescisões a Pagar).
-    O cálculo de 13º (Tipo 1) passa por 13º Salário a Pagar, quando o plano tem a conta."""
+# Tipo 3/4 com configuração própria ('mesma configuração' desmarcada): o cálculo passa pela conta a pagar dele
+PASSIVO_CALCULO = {"Férias": "FER_PAGAR", "Rescisão": "RESC_PAGAR"}
+
+
+def passivo_secao(d, sec=None, nat=None, proprios=()):
+    """Conta de passagem do cálculo. Com a 'mesma configuração da folha normal', Férias e Rescisão passam por
+    Salários a Pagar: a 937 baixa o Adiantamento de Férias e a 51 leva o líquido para Rescisões a Pagar. Com
+    Tipo 3/4 próprio (proprios), o cálculo de Férias passa por Férias a Pagar e o de Rescisão por Rescisões a Pagar.
+    O cálculo de 13º também passa por Salários a Pagar: o item Líquido 13º leva o líquido para 13º a Pagar."""
     if e_socio(d): return ["PROLAB_PAGAR", "SAL_PAGAR"]
     if e_rpa(d): return ["AUTON_PAGAR", "SAL_PAGAR"]
-    if TIPO_INTEGRACAO.get(sec) == 1 and e_calculo_13(d, nat): return ["DEC_PAGAR", "SAL_PAGAR"]
+    if sec in proprios: return [PASSIVO_CALCULO[sec], "SAL_PAGAR"]
     return ["SAL_PAGAR"]
 
 
@@ -1557,14 +1585,19 @@ PASSIVO_JCP = ["JCP_PAGAR", "PROLAB_PAGAR", "SAL_PAGAR"]
 PASSIVO_ALUGUEL = ["ALUGUEL_PAGAR", "SAL_PAGAR"]
 
 
-def ajustar_passivo(tipo, d, sec, reg, deb, cred):
-    """Troca Salários a Pagar pela conta de passagem do cálculo da rubrica (13º Salário a Pagar no cálculo de 13º).
-    Retorna (deb, cred, contas do líquido)."""
+def ajustar_passivo(tipo, d, sec, reg, deb, cred, proprios=()):
+    """Troca Salários a Pagar pela conta de passagem do cálculo da rubrica (Férias/Rescisões a Pagar no Tipo 3/4
+    próprio). Com Férias próprias, a baixa do adiantamento de férias na folha
+    (937 e afins) sai de Férias a Pagar, onde está o líquido das férias. Retorna (deb, cred, contas do líquido)."""
     lado = cred if tipo == "Provento" else deb if tipo == "Desconto" else []
     if lado[:1] and lado[0] in PASSIVOS_PROPRIOS:
         return deb, cred, lado
-    L = passivo_secao(d, sec, reg.get("natureza") if reg else None)
-    if L[0] == "DEC_PAGAR":
+    L = passivo_secao(d, sec, reg.get("natureza") if reg else None, proprios)
+    if ("Férias" in proprios and TIPO_INTEGRACAO.get(sec) == 1 and tipo == "Desconto"
+            and cred[:1] == ["ADIANT_FER"] and deb[:1] == ["SAL_PAGAR"]):
+        L = ["FER_PAGAR", "SAL_PAGAR"]
+        return L, cred, L
+    if L[0] in ("DEC_PAGAR", "FER_PAGAR", "RESC_PAGAR"):
         if tipo == "Provento" and cred[:1] == ["SAL_PAGAR"]:
             cred = L
         elif tipo == "Desconto" and deb[:1] == ["SAL_PAGAR"]:
@@ -1800,7 +1833,8 @@ NAT_ESPECIFICAS = [
     ((9213,), ("PENSAO",), ("PENSAO",)),
     ((9219,), ("ASSIST",), ("ASSIST",)),
     ((9250,), ("SEGURO", "ASSIST"), ("SEGURO", "ASSIST")),
-    ((9253, 9254, 9255), ("EMPREST",), ("EMPREST",)),
+    ((9253, 9254), ("EMPREST",), ("EMPREST",)),
+    ((9255,), ("EMPREST_EMPREG",), ("EMPREST_EMPREG", "EMPREST")),           # empréstimo do próprio empregador
     ((9230, 9231, 9233), ("SIND_REC", "REPASSES", "ASSIST_REC"), ("SIND_REC",)),
     ((9232,), ("ASSIST_REC", "SIND_REC", "REPASSES"), ("ASSIST_REC", "SIND_REC")),
     ((9258,), ("ASSIST", "REPASSES", "ALIM", "VT", "SEGURO"), ("REPASSES",)),
@@ -1892,7 +1926,7 @@ def aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov):
         return deb, cred, obs, rev
     aceitas, padrao, decide = regra
     if atual in aceitas or atual in MECANICAS:
-        if rev and obs.startswith(("Sem regra específica", "Desconto de natureza salarial")):
+        if rev and obs.startswith(("Sem regra específica", "Desconto de natureza salarial", "Consignado a repassar")):
             return deb, cred, f"Confirmado pela {rot}", False
         return deb, cred, obs, rev
     if not decide:
@@ -2047,6 +2081,80 @@ def classificar_item_outras(codigo, d):
     return list(deb), list(cred), obs, rev, origem, nat
 
 # =====================================================================
+# 5a. LANÇAMENTOS AGRUPADOS (modelo da empresa padrão 9995)
+#     Um lançamento por tema: as rubricas do mesmo Tipo, separador, tema e contas entram no mesmo lançamento.
+#     O tema vem da conta do lado da natureza (débito do provento e da informativa, crédito do desconto), então
+#     provento e desconto nunca se misturam: a Domínio soma o valor das rubricas do lançamento, e um estorno somado
+#     ao desconto dobraria em vez de abater.
+# =====================================================================
+TEMA_PROVENTO = {
+    "SALARIOS": "SALÁRIOS E ORDENADOS", "HE": "HORAS EXTRAS", "PREMIOS": "PRÊMIOS E GRATIFICAÇÕES",
+    "COMISSOES": "COMISSÕES", "PLR": "PARTICIPAÇÃO NOS LUCROS (PLR)", "DECIMO": "13º SALÁRIO",
+    "P_PROV_13": "13º SALÁRIO (BAIXA DA PROVISÃO)", "FERIAS": "FÉRIAS", "P_PROV_FER": "FÉRIAS (BAIXA DA PROVISÃO)",
+    "INDENIZ": "INDENIZAÇÕES E AVISO PRÉVIO", "PRO_LABORE": "PRÓ-LABORE", "BOLSA": "BOLSA-AUXÍLIO (ESTÁGIO)",
+    "VT": "VALE-TRANSPORTE", "ALIM": "ALIMENTAÇÃO", "ASSIST": "REEMBOLSO DE PLANO DE SAÚDE",
+    "SEGURO": "SEGURO DE VIDA", "TREIN": "TREINAMENTO", "BENEF_INSS": "SALÁRIO-FAMÍLIA E MATERNIDADE",
+    "ADIANT_SAL": "ADIANTAMENTO SALARIAL", "ADIANT_13": "ADIANTAMENTO DE 13º SALÁRIO",
+    "ADIANT_FER": "ADIANTAMENTO DE FÉRIAS", "EMPREST": "ESTORNO DE EMPRÉSTIMO CONSIGNADO",
+    "EMPREST_EMPREG": "ESTORNO DE EMPRÉSTIMO A EMPREGADOS", "PENSAO": "ESTORNO DE PENSÃO ALIMENTÍCIA",
+    "INSS_REC": "RESTITUIÇÃO DE INSS", "IRRF_REC": "RESTITUIÇÃO DE IRRF", "LUCROS_DIST": "DISTRIBUIÇÃO DE LUCROS",
+    "JCP": "JUROS SOBRE O CAPITAL PRÓPRIO", "ALUGUEL": "ALUGUÉIS", "SERV_PF": "SERVIÇOS DE AUTÔNOMOS (RPA)",
+    "CRECHE": "AUXÍLIO-CRECHE", "HOME_OFFICE": "AUXÍLIO HOME OFFICE", "AJUDA_CUSTO": "AJUDA DE CUSTO",
+    "KM": "REEMBOLSO DE QUILOMETRAGEM", "DIARIAS": "DIÁRIAS DE VIAGEM", "OUTROS_BENEF": "OUTROS AUXÍLIOS E BENEFÍCIOS",
+}
+TEMA_DESCONTO = {
+    "INSS_REC": "INSS DESCONTADO", "IRRF_REC": "IRRF DESCONTADO", "IRRF_ALUGUEL": "IRRF S/ ALUGUÉIS",
+    "ISS_REC": "ISS RETIDO DO AUTÔNOMO", "PENSAO": "PENSÃO ALIMENTÍCIA", "EMPREST": "EMPRÉSTIMO CONSIGNADO",
+    "EMPREST_EMPREG": "EMPRÉSTIMO A EMPREGADOS", "ASSIST": "PLANO DE SAÚDE", "SEGURO": "SEGURO DE VIDA (DESCONTO)",
+    "VT": "VALE-TRANSPORTE (DESCONTO)", "ALIM": "ALIMENTAÇÃO (DESCONTO)", "ASSIST_REC": "CONTRIBUIÇÃO ASSISTENCIAL",
+    "SIND_REC": "CONTRIBUIÇÃO SINDICAL", "REPASSES": "OUTROS DESCONTOS A REPASSAR",
+    "ADIANT_SAL": "DESCONTO DE ADIANTAMENTO SALARIAL", "ADIANT_13": "DESCONTO DE ADIANTAMENTO DE 13º",
+    "ADIANT_FER": "ADIANTAMENTO DE FÉRIAS (BAIXA)", "RESC_PAGAR": "LÍQUIDO DA RESCISÃO",
+    "SALARIOS": "DESCONTOS DE SALÁRIOS (FALTAS/ATRASOS)", "HE": "DESCONTO DE HORAS EXTRAS",
+    "FERIAS": "DESCONTO DE FÉRIAS", "P_PROV_FER": "DESCONTO DE FÉRIAS (PROVISÃO)", "DECIMO": "DESCONTO DE 13º SALÁRIO",
+    "P_PROV_13": "DESCONTO DE 13º SALÁRIO (PROVISÃO)", "INDENIZ": "DESCONTO DE INDENIZAÇÕES E AVISO",
+    "BENEF_INSS": "ESTORNO DE SALÁRIO-FAMÍLIA/MATERNIDADE", "BOLSA": "DESCONTO DE BOLSA-AUXÍLIO",
+    "COMISSOES": "ESTORNO DE COMISSÕES", "PREMIOS": "ESTORNO DE PRÊMIOS E GRATIFICAÇÕES",
+    "PLR": "ESTORNO DE PARTICIPAÇÃO NOS LUCROS", "PRO_LABORE": "DESCONTO DE PRÓ-LABORE",
+    "MULTA_TRANSITO": "MULTA DE TRÂNSITO", "ADIANT_TERC": "OUTROS DESCONTOS DO RPA",
+}
+TEMA_INFORMATIVA = {
+    "FGTS": "FGTS", "P_FGTS_FER": "FGTS S/ FÉRIAS (BAIXA DA PROVISÃO)", "P_FGTS_13": "FGTS S/ 13º (BAIXA DA PROVISÃO)",
+    "INDENIZ": "MULTA DO FGTS (RESCISÃO)", "FGTS_REC": "ESTORNO DE FGTS",
+}
+
+
+def alvo_do_tema(res, alvos, grupo):
+    """Alvo que dá o tema: o primeiro da regra (o que a rubrica é), menos nas provisões, em que vale a conta usada
+    (sem a provisão no plano a rubrica cai na despesa e o nome não pode dizer 'baixa da provisão')."""
+    if not alvos:
+        return ""
+    if alvos[0].startswith("P_"):
+        return next((a for a in alvos if res.conta(a, grupo)), alvos[0])
+    return alvos[0]
+
+
+def tema_lancamento(tipo, d, alvo_deb, alvo_cred) -> str:
+    """Nome do lançamento agrupado ('' = sem tema: a rubrica fica num lançamento só dela)."""
+    estouro = tem(d, "ESTOURO", "TROCO", "ARRED*")
+    if tipo == "Provento":
+        if estouro and alvo_deb == "ADIANT_SAL":
+            return "ESTOURO E TROCO DO MÊS"
+        nome = TEMA_PROVENTO.get(alvo_deb) or (ALVOS[alvo_deb][1] if alvo_deb in ALVOS else "")
+    elif tipo == "Desconto":
+        if estouro and alvo_cred == "ADIANT_SAL":
+            return "ESTOURO E TROCO DO MÊS ANTERIOR"
+        if alvo_cred == "ASSIST" and tem(d, "FARMACIA"):
+            return "CONVÊNIO FARMÁCIA"
+        if alvo_cred == "ALIM" and tem(d, "SUPERMERCADO"):
+            return "CONVÊNIO SUPERMERCADO"
+        nome = TEMA_DESCONTO.get(alvo_cred) or (f"DESCONTO DE {ALVOS[alvo_cred][1]}" if alvo_cred in ALVOS else "")
+    else:
+        nome = TEMA_INFORMATIVA.get(alvo_deb) or (ALVOS[alvo_deb][1] if alvo_deb in ALVOS else "")
+    return cortar(nome.upper()) if nome else ""
+
+
+# =====================================================================
 # 5b. CONFERÊNCIA DO ARQUIVO CONTRA O LEIAUTE DA IMPORTAÇÃO DE TABELAS
 #     aba "evento" = FOINTEGCONT  (codi_emp, i_separador, i_codigo, tipo, descricao char(40),
 #                                  conta_deb, conta_cred, i_historico, comp_hist varchar(512))
@@ -2186,7 +2294,7 @@ CFG_WIDGETS = (("historico", "w_hist"), ("baixa_prov", "w_baixa"), ("socio_adm",
                ("mesma_rescisao", "w_mesma_resc"), ("mesma_ferias", "w_mesma_fer"),
                ("filantropica", "w_filant"), ("manter_exclusivas", "w_exclusivas"),
                ("partidas_multiplas", "w_multi"), ("liquidos", "w_liquidos"), ("leiaute", "w_leiaute"),
-               ("inicio_tipo1", "w_inicio_t1"))
+               ("inicio_tipo1", "w_inicio_t1"), ("formato", "w_formato"))
 
 
 def aplicar_config(dados: bytes):
@@ -2433,7 +2541,7 @@ MODO_PEND = "Só o que falta configurar (relatório de pendências)"
 MODO_TODOS = "Todos os eventos cadastrados"
 
 for k, v in (("w_hist", ""), ("w_baixa", True), ("w_socio", True), ("w_bloq", ""),
-             ("w_compl", COMPLEMENTO_PADRAO), ("w_mesma_resc", False), ("w_mesma_fer", False),
+             ("w_compl", COMPLEMENTO_PADRAO), ("w_mesma_resc", True), ("w_mesma_fer", True), ("w_formato", FORMATO_GRUPO),
              ("w_filant", False), ("w_exclusivas", True), ("w_leiaute", ""), ("w_cod", ""),
              ("w_forcar", False), ("w_multi", False), ("w_liquidos", LIQUIDOS_PADRAO), ("w_modo", MODO_PEND)):
     st.session_state.setdefault(k, v)
@@ -2451,10 +2559,10 @@ with st.sidebar:
 
     with box_arq:
         st.header("Passo 1 · Arquivos")
-        st.text_input("Código da empresa na Domínio", key="w_cod", placeholder="ex.: 56",
+        st.text_input("Código da empresa na Domínio (obrigatório)", key="w_cod", placeholder="ex.: 56",
                       help="Empresa que vai receber a integração: vai no CODI_EMP dos TXT, nos scripts SQL e no nome "
-                           "dos arquivos. Em branco, o app usa o código lido do relatório de pendências (ou do "
-                           "cadastro de rubricas, no modo 'Todos os eventos').")
+                           "dos arquivos. É sempre o que você digitar: o código do relatório ou do cadastro de "
+                           "rubricas (ex.: a empresa padrão 9995) não é usado.")
         ph_empresa = st.empty()
         modo_txt = st.radio("O que contabilizar?", [MODO_PEND, MODO_TODOS], key="w_modo",
                             help="Pendências: gera só o que o relatório 'Rubricas/Itens não configurados' lista. "
@@ -2489,6 +2597,15 @@ with st.sidebar:
     st.header("Regras desta empresa")
 
     st.markdown("**1 · Como lançar a folha**")
+    if st.session_state.get("w_formato") not in FORMATOS:
+        st.session_state["w_formato"] = FORMATO_GRUPO
+    formato = st.radio("Formato dos lançamentos", FORMATOS, key="w_formato",
+                       help="Agrupado (modelo da empresa padrão 9995): as rubricas do mesmo cálculo, separador, tema e "
+                            "contas entram num só lançamento (ex.: EMPRÉSTIMO CONSIGNADO, PLANO DE SAÚDE, INSS "
+                            "DESCONTADO), numerados 1, 2, 3… Provento e desconto nunca ficam juntos. Os itens das abas "
+                            "Empresa, Provisão e Outras Informações continuam um por item. Um por rubrica: o código "
+                            "do lançamento é o código da rubrica.")
+    agrupar = formato == FORMATO_GRUPO
     modo_multi = st.checkbox("Lançar o líquido à parte (partidas múltiplas)", key="w_multi",
                              help="Modelo da Solução 6583: no Tipo 1 cada provento vira lançamento só de débito, cada "
                                   "desconto só de crédito e o líquido é lançado pelos itens de Líquido (códigos "
@@ -2504,25 +2621,27 @@ with st.sidebar:
         st.session_state["w_liquidos"] = [int(x) for x in st.session_state["w_liquidos"] if int(x) in LIQUIDOS]
         liquidos_sel = st.multiselect("Itens de líquido a lançar", list(LIQUIDOS), key="w_liquidos",
                                       format_func=lambda c: f"{c} · {LIQUIDOS[c][0]}")
+    if modo_multi or agrupar:
         st.session_state["w_inicio_t1"] = max(1, int(st.session_state.get("w_inicio_t1") or 1))
-        inicio_t1 = st.number_input("Primeiro código dos lançamentos do Tipo 1", min_value=1, step=1,
-                                    key="w_inicio_t1",
+        inicio_t1 = st.number_input("Primeiro código dos lançamentos" + ("" if agrupar else " do Tipo 1"),
+                                    min_value=1, step=1, key="w_inicio_t1",
                                     help="1 para empresa sem integração configurada. Se a empresa já tem lançamentos "
-                                         "no Tipo 1 (modo pendências), comece depois do último código existente — "
-                                         "o script conferir_antes_de_importar do .zip mostra os que coincidem.")
+                                         "(modo pendências), comece depois do último código existente — o script "
+                                         "conferir_antes_de_importar do .zip mostra os que coincidem. No formato "
+                                         "agrupado vale para os Tipos 1, 3 e 4; os itens mantêm o código do item.")
 
     st.markdown("**2 · Férias e Rescisão**")
     st.caption("Usar a mesma configuração da folha normal para:")
     mesma_resc = st.checkbox("Rescisão", key="w_mesma_resc",
                              help="Igual à Domínio. Marcado: a Rescisão usa os lançamentos da Folha "
-                                  "(Tipo 1) e o Tipo 4 não é gerado. Desmarcado: Tipo 4 próprio, com a mesma "
-                                  "classificação por natureza; o cálculo passa por Salários a Pagar e a 51 "
-                                  "Líquido Rescisão leva o líquido para Rescisões a Pagar.")
+                                  "(Tipo 1), passa por Salários a Pagar e a 51 Líquido Rescisão leva o líquido para "
+                                  "Rescisões a Pagar. Desmarcado: Tipo 4 próprio, com a mesma classificação por "
+                                  "natureza e o passivo direto em Rescisões a Pagar (a 51 não integra).")
     mesma_fer = st.checkbox("Férias", key="w_mesma_fer",
                             help="Igual à Domínio. Marcado: as Férias usam os lançamentos da Folha "
-                                 "(Tipo 1) e o Tipo 3 não é gerado. Desmarcado: Tipo 3 próprio, com a mesma "
-                                 "classificação por natureza; o cálculo passa por Salários a Pagar e a 937 "
-                                 "Adiantamento de Férias leva o líquido para Adiantamento de Férias.")
+                                 "(Tipo 1), passam por Salários a Pagar e a 937 baixa o Adiantamento de Férias. "
+                                 "Desmarcado: Tipo 3 próprio, com a mesma classificação por natureza e o passivo em "
+                                 "Férias a Pagar; na folha, a 937 baixa o adiantamento contra Férias a Pagar.")
     manter_excl = st.checkbox("Manter no Tipo 3/4 as rubricas exclusivas de Férias/Rescisão",
                               key="w_exclusivas", disabled=not (mesma_resc or mesma_fer),
                               help="Só vale quando 'mesma configuração' está marcada. Rubricas que existem "
@@ -2550,8 +2669,9 @@ with st.sidebar:
         hist_tipo = {}
         st.text_input("Código do Histórico (fixo)", value=HISTORICO_FIXO, disabled=True)
         complemento = st.text_input("Complemento", key="w_compl")
-        st.caption(f"1 lançamento por rubrica/item · Código Sequencial = código da rubrica/item · "
-                   f"Descrição = 'código - descrição' em caixa mista, máx. {LIM_DESC_EVENTO} caracteres.")
+        st.caption(("Agrupado: um lançamento por tema e contas, Código Sequencial 1, 2, 3… · " if agrupar else
+                    "1 lançamento por rubrica/item · Código Sequencial = código da rubrica/item · ")
+                   + f"Descrição em maiúsculas, máx. {LIM_DESC_EVENTO} caracteres.")
         leiaute_num = st.text_input("Número do leiaute da importação via tabela (opcional)", key="w_leiaute",
                                     placeholder="ex.: 18",
                                     help="Com o número, o .zip traz os scripts SQL que deixam CONTA_DEB/CONTA_CRED "
@@ -2612,19 +2732,16 @@ if cad and sum(1 for r in cad.values() if not r["descricao"]):
 
 fonte_emp = "cadastro" if modo_cad else "relatório"
 cod_lido = txt_cel(cab["codigo"])
-cod_digitado = txt_cel(st.session_state.get("w_cod"))
-cod_empresa = cod_digitado or cod_lido
-if cod_lido:
-    ph_empresa.caption(f"Lido do {fonte_emp}: {cod_lido} - {cab['nome'][:40]}" + ("" if cod_digitado else " · em uso"))
-else:
-    ph_empresa.caption(f"O {fonte_emp} não traz o código da empresa — informe acima.")
-if cod_digitado and cod_lido and cod_digitado != cod_lido:
-    origem_cod = " (da configuração carregada)" if txt_cel(cfg.get("empresa")) == cod_digitado else ""
-    st.warning(f"⚠️ Os arquivos vão para a empresa {cod_digitado}{origem_cod}, mas o {fonte_emp} é da empresa "
-               f"{cod_lido} — confira o código no Passo 1.")
+cod_empresa = txt_cel(st.session_state.get("w_cod"))
 empresa_ok = cod_empresa.isdigit()
+if cod_lido:
+    ph_empresa.caption(f"O {fonte_emp} é da empresa {cod_lido} - {cab['nome'][:40]}"
+                       + (f" · os arquivos vão para a {cod_empresa}" if empresa_ok else ""))
 if not empresa_ok:
-    st.error("❌ Informe o código da empresa na Domínio (somente números) no Passo 1, na barra lateral.")
+    st.error("❌ Informe o código da empresa na Domínio (somente números) no Passo 1, na barra lateral. "
+             f"É obrigatório: o código do {fonte_emp}" + (f" ({cod_lido})" if cod_lido else "")
+             + " não é usado.")
+    st.stop()
 
 # ---------- 1. Estrutura do plano ----------
 st.subheader("Passo 2 · Plano de contas")
@@ -2780,6 +2897,7 @@ desenhar_passos(ph_passos, 3)
 
 # ---------- Classificação (regras) ----------
 regras = []
+proprios = {s for s, mesma in (("Férias", mesma_fer), ("Rescisão", mesma_resc)) if not mesma}
 prov_pis = filant or any(i["secao"] in ("Provisão de Férias", "Provisão de 13º") and tem(norm(i["descricao"]), "PIS")
                          for i in itens)
 for it in itens:
@@ -2813,7 +2931,11 @@ for it in itens:
         else:
             deb, cred, obs, rev = classificar_provento(d, baixa_prov)
         deb, cred, obs, rev = aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov)
-        deb, cred, liq = ajustar_passivo(tipo, d, sec, reg, deb, cred)
+        deb, cred, liq = ajustar_passivo(tipo, d, sec, reg, deb, cred, proprios)
+        if "Rescisão" in proprios and tipo == "Desconto" and cred[:1] == ["RESC_PAGAR"]:
+            deb, cred, rev = [], [], False
+            obs = ("Com a Rescisão em configuração própria, o cálculo já credita Rescisões a Pagar — não integrar "
+                   "(levaria o líquido para lá duas vezes)")
     if grupo_socio and (e_socio(d) or nat == "INSS_SOCIO" or (nat == "ISENCAO" and tem(d, "PRO LAB*"))):
         prefixo = grupo_socio
     regras.append(dict(it=it, d=d, sec=sec, k=k, prefixo=prefixo, tipo=tipo, origem=origem,
@@ -2821,6 +2943,26 @@ for it in itens:
                        natureza=txt_cel(reg.get("nat_desc")) if reg else ""))
 
 n_isencao_ign = sum(1 for r in regras if r["nat"] == "ISENCAO") if not filant else 0
+
+# Líquido 13º (duas contas, como na 9995): o cálculo de 13º passa por Salários a Pagar e o item Líquido 13º (o líquido
+# do 13º integral) transfere para 13º Salário a Pagar. Em partidas múltiplas o próprio item credita 13º a Pagar.
+if not modo_multi and any(TIPO_INTEGRACAO.get(r["sec"]) == 1 and r["tipo"] in ("Provento", "Desconto")
+                          and e_calculo_13(r["d"], (cad.get(r["it"]["codigo"]) or {}).get("natureza"))
+                          for r in regras):
+    _cfg_c = st.session_state.get("cfg_contas", {})
+    _dec = _cfg_c.get(Resolvedor.chave("DEC_PAGAR", "")) or (base_res.sugestao("DEC_PAGAR", "") or [""])[0]
+    _sal = _cfg_c.get(Resolvedor.chave("SAL_PAGAR", "")) or (base_res.sugestao("SAL_PAGAR", "") or [""])[0]
+    tem_dec = bool(_dec and _dec != _sal)
+    for k in seps:
+        regras.append(dict(
+            it={"codigo": COD_LIQ_13, "descricao": "Líquido 13º", "secao": "13º Salário",
+                "sep_cod": "" if k == SEP_SEM else k, "sep_nome": "" if k == SEP_SEM else seps[k]},
+            d="LIQUIDO 13 SALARIO", sec="13º Salário", k=k, prefixo=mapa_grupos[k], tipo="Líquido",
+            origem="Item de líquido", deb=["SAL_PAGAR"] if tem_dec else [], cred=["DEC_PAGAR"] if tem_dec else [],
+            obs=("Líquido do 13º integral (item -4): transfere de Salários a Pagar para 13º Salário a Pagar" if tem_dec
+                 else "O plano não tem 13º Salário a Pagar: o líquido do 13º fica em Salários a Pagar (crie a conta "
+                      "no plano para separar)"),
+            rev=False, nat=None, liq=[], natureza=""))
 if any(TIPO_INTEGRACAO.get(i["secao"]) in (5, 6) for i in itens) and not baixa_prov:
     st.warning("⚠️ A empresa integra a Provisão de Férias/13º (Tipos 5 e 6), mas 'Baixar férias/13º pagos contra a "
                "provisão' está desmarcado: férias e 13º pagos irão para despesa e o custo será contado duas vezes "
@@ -2973,11 +3115,17 @@ for r in regras:
             dc, dd = NULO, ""
     elif r["tipo"] in ("Provento", "Desconto"):
         conta_liq = res.resolver(r["liq"], r["prefixo"])[0]
+    desc_lanc = ""
+    if r["tipo"] == "Líquido":
+        desc_lanc = NOME_LIQ_13
+    elif agrupar and tipo_int in TIPOS_AGRUPADOS and sec not in SECOES_DE_ITENS:
+        desc_lanc = tema_lancamento(r["tipo"], r["d"], alvo_do_tema(res, r["deb"], r["prefixo"]),
+                                    alvo_do_tema(res, r["cred"], r["prefixo"]))
     linhas.append({
         "Status": status, "Seção": sec, "Tipo Integração": str(tipo_int) if tipo_int else "—",
         "Separador": r["k"], "Nome do separador": it["sep_nome"] or NOME_PADRAO_SEM_SEPARADOR,
         "Grupo": r["prefixo"], "Código": it["codigo"], "Descrição": it["descricao"],
-        "Descrição Lançamento": descricao_lancamento(it["codigo"], it["descricao"]),
+        "Descrição Lançamento": desc_lanc or descricao_lancamento(it["codigo"], it["descricao"]),
         "Tipo": r["tipo"], "Origem do tipo": r["origem"], "Natureza eSocial": r["natureza"],
         "Débito": dc, "Desc. Débito": dd,
         "Crédito": cc_, "Desc. Crédito": cd, "Conta Líquido": conta_liq,
@@ -3128,7 +3276,9 @@ else:
 st.caption("Edite Débito, Crédito, Descrição Lançamento ou Exportar aqui (vale para este lote). A conta informada numa "
            "rubrica sem conta vale também para a mesma rubrica nos outros cálculos. Para trocar uma conta em "
            "todas as rubricas, use 'Contas do plano usadas nos lançamentos' no Passo 2. Todas as colunas estão na "
-           "planilha de conferência (Passo 4).")
+           "planilha de conferência (Passo 4)."
+           + (" Agrupado: a 'Descrição Lançamento' é o nome do lançamento — rubricas com o mesmo nome e as mesmas "
+              "contas vão para o mesmo lançamento." if agrupar else ""))
 
 exportar = ed[ed["Exportar"] & (ed["Validação"] == "")].reset_index(drop=True)
 manuais = ed[ed["Status"] == ST_MAN]
@@ -3159,8 +3309,14 @@ with ph_liq:
                    f"por {nomes_liq}; nenhum ficou de fora.")
     if not manuais.empty:
         st.caption(f"📝 {len(manuais)} item(ns) sem tipo de integração no leiaute: configure-os na Domínio.")
+    liq13 = ed[(ed["Tipo"] == "Líquido") & no_arquivo]
+    if not liq13.empty:
+        r13 = liq13.iloc[0]
+        st.caption(f"➕ Líquido do 13º integral (item {COD_LIQ_13}): passa de {r13['Débito']} "
+                   f"{caixa_mista(res.desc.get(txt_cel(r13['Débito']), ''))} para {r13['Crédito']} "
+                   f"{caixa_mista(res.desc.get(txt_cel(r13['Crédito']), ''))}.")
 
-# ---------- 5. Montagem do layout (1 lançamento por rubrica/item) ----------
+# ---------- 5. Montagem do layout (agrupado por tema ou um lançamento por rubrica/item) ----------
 st.subheader("Passo 4 · Arquivo para importar na Domínio")
 emp = para_int(cod_empresa)
 
@@ -3169,7 +3325,7 @@ exp["_sep"] = [para_int(v) for v in exp["Separador"]]
 exp["_s"] = [str(v) for v in exp["_sep"]]
 exp["_tipo"] = [int(TIPO_INTEGRACAO[s]) for s in exp["Seção"]]
 exp["_cod"] = [int(c) for c in exp["Código"]]          # código da rubrica/item
-exp["_lanc"] = exp["_cod"]                              # código do lançamento (sequencial no Tipo 1 em partidas múltiplas)
+exp["_lanc"] = exp["_cod"]                              # código do lançamento (definido mais abaixo)
 exp["_deb"] = [NULO if e_nulo(v) else txt_cel(v) for v in exp["Débito"]]
 exp["_cred"] = [NULO if e_nulo(v) else txt_cel(v) for v in exp["Crédito"]]
 exp["_hist"] = [txt_cel(hist_tipo.get(t)) or txt_cel(historico) for t in exp["_tipo"]]
@@ -3185,8 +3341,8 @@ conflitos = exp[exp.duplicated(chave_pk, keep=False)]
 exp = (exp.drop_duplicates(chave_pk, keep="first")
        .sort_values(chave_pk, kind="stable").reset_index(drop=True))
 if not conflitos.empty:
-    st.error(f"❌ {len(conflitos)} rubrica(s) disputam o mesmo código de lançamento (mesmo separador e tipo) com contas "
-             "diferentes. A Domínio aceita um único lançamento por código: foi mantida a PRIMEIRA de cada grupo. "
+    st.error(f"❌ {len(conflitos)} rubrica(s) aparecem mais de uma vez no mesmo separador e tipo com contas diferentes. "
+             "A Domínio aceita a rubrica em um único lançamento: foi mantida a PRIMEIRA de cada grupo. "
              "Para escolher outra, desmarque 'Exportar' nas que não devem seguir.")
     with st.expander("Ver rubricas em conflito", expanded=True):
         st.dataframe(conflitos[["Seção", "Separador", "Tipo Integração", "Código", "Descrição Lançamento",
@@ -3204,49 +3360,106 @@ if modo_multi:
             sep_l = para_int(k_sep)
             liq_rows.append({"_sep": sep_l, "_s": str(sep_l), "_tipo": 1, "_cod": cod_l, "_lanc": cod_l,
                              "_deb": NULO, "_cred": conta_l, "_hist": txt_cel(historico),
-                             "_desc": cortar(nome_l), "Descrição": nome_l})
+                             "_desc": cortar(nome_l.upper()), "Descrição": nome_l, "Tipo": "Líquido"})
     n_lanc_liq = len(liq_rows)
     if liq_rows:
         exp = pd.concat([exp, pd.DataFrame(liq_rows)], ignore_index=True)
-    t1 = exp[exp["_tipo"] == 1].copy()
-    if not t1.empty:
-        # lançamento composto contíguo: só débito (proventos), só crédito (descontos), líquidos; depois duas contas
-        t1["_grp"] = [2 if c < 0 else 0 if e_nulo(cr) else 1 if e_nulo(de) else 3
-                      for c, de, cr in zip(t1["_cod"], t1["_deb"], t1["_cred"])]
-        t1["_ord"] = [abs(c) for c in t1["_cod"]]
-        t1 = t1.sort_values(["_s", "_grp", "_ord"], kind="stable")
-        t1["_lanc"] = t1.groupby("_s").cumcount() + int(inicio_t1)
-        exp.loc[t1.index, "_lanc"] = t1["_lanc"]
-    exp = exp.sort_values(["_s", "_tipo", "_lanc"], kind="stable").reset_index(drop=True)
     if not liquidos_sel:
         st.error("❌ Partidas múltiplas: selecione ao menos um item de líquido na barra lateral.")
     if liq_sem_conta:
         st.error("❌ Sem conta para o(s) item(ns) de líquido: " + "; ".join(liq_sem_conta)
                  + ". Informe 'Salários a Pagar' (e Pró-labore/13º/Férias a Pagar, se usar) no Passo 2.")
-n = len(exp)
+
+# Lançamentos. Agrupado (modelo 9995): nos Tipos 1, 3 e 4 as rubricas com o mesmo separador, tipo, sentido (provento,
+# desconto, informativa), nome e contas formam um lançamento. Um por rubrica: cada rubrica/item é o seu lançamento.
+exp["_dir"] = [0 if t == "Provento" else 1 if t == "Desconto" else 2 for t in exp["Tipo"].fillna("")]
+em_grupo = exp["_tipo"].isin(TIPOS_AGRUPADOS) if agrupar else pd.Series(False, index=exp.index)
+exp["_gk"] = [f"{dr}|{ds}|{de}|{cr}|{h}" if g else f"#{c}"
+              for g, c, dr, ds, de, cr, h in zip(em_grupo, exp["_cod"], exp["_dir"], exp["_desc"], exp["_deb"],
+                                                exp["_cred"], exp["_hist"])]
+if agrupar and em_grupo.any():
+    # mesmo nome com contas diferentes (ex.: INSS do empregado e do sócio): o nome ganha a conta que difere
+    SUFIXO_CONTA = {"PROLAB_PAGAR": "SÓCIO", "AUTON_PAGAR": "AUTÔNOMO", "JCP_PAGAR": "JCP",
+                    "ALUGUEL_PAGAR": "ALUGUÉIS", "FER_PAGAR": "FÉRIAS", "RESC_PAGAR": "RESCISÃO", "DEC_PAGAR": "13º",
+                    "P_FGTS_FER": "FÉRIAS", "P_FGTS_13": "13º"}
+    sufixo_da_conta = {c_[0]: s_ for a_, s_ in SUFIXO_CONTA.items() if (c_ := res.conta(a_, ""))}
+    tam_g = exp.groupby(["_s", "_tipo", "_gk"]).size()
+    lanc_g = exp[em_grupo].drop_duplicates(["_s", "_tipo", "_gk"])
+    for (s_, t_, nome_), g_ in lanc_g.groupby(["_s", "_tipo", "_desc"], sort=False):
+        if len(g_) < 2:
+            continue
+        g_ = g_.assign(_n=[tam_g[(s_, t_, k_)] for k_ in g_["_gk"]]).sort_values("_n", ascending=False, kind="stable")
+        ref_ = g_.iloc[0]
+        usados = set(exp.loc[(exp["_s"] == s_) & (exp["_tipo"] == t_), "_desc"])
+        for _, row_ in g_.iloc[1:].iterrows():
+            lado = row_["_deb"] if row_["_deb"] != ref_["_deb"] else row_["_cred"]
+            extra = cortar(sufixo_da_conta.get(lado) or ("" if e_nulo(lado) else
+                                                         caixa_mista(res.desc.get(lado, lado)).upper()), 20)
+            novo, i_ = (cortar(nome_, LIM_DESC_EVENTO - len(extra) - 3) + " - " + extra) if extra else nome_, 2
+            while novo in usados:
+                sufx = f" ({i_})"
+                novo, i_ = cortar(nome_, LIM_DESC_EVENTO - len(sufx)) + sufx, i_ + 1
+            usados.add(novo)
+            exp.loc[(exp["_s"] == s_) & (exp["_tipo"] == t_) & (exp["_gk"] == row_["_gk"]), "_desc"] = novo
+
+# Numeração: agrupado = 1, 2, 3… nos Tipos 1, 3 e 4 (proventos, descontos e o resto, cada um na ordem da menor
+# rubrica); partidas múltiplas = Tipo 1 contíguo: só débito, só crédito, líquidos e depois duas contas.
+# Um por rubrica: o código da rubrica/item; o item de líquido (código negativo) ganha um código livre.
+chave_l = ["_s", "_tipo", "_gk"]
+menor = exp.assign(_a=exp["_cod"].abs()).groupby(chave_l)["_a"].min()
+lanc = exp.drop_duplicates(chave_l).copy()
+lanc["_min"] = [menor[k_] for k_ in zip(lanc["_s"], lanc["_tipo"], lanc["_gk"])]
+lanc["_ord"] = [(2 if c < 0 else 0 if e_nulo(cr) else 1 if e_nulo(de) else 3) if (modo_multi and t == 1) else dr
+                 for c, de, cr, t, dr in zip(lanc["_cod"], lanc["_deb"], lanc["_cred"], lanc["_tipo"], lanc["_dir"])]
+lanc = lanc.sort_values(["_s", "_tipo", "_ord", "_min"], kind="stable")
+seq = lanc["_tipo"].isin(TIPOS_AGRUPADOS) if agrupar else pd.Series(False, index=lanc.index)
+if modo_multi:
+    seq |= lanc["_tipo"] == 1
+if seq.any():
+    lanc.loc[seq, "_lanc"] = lanc[seq].groupby(["_s", "_tipo"]).cumcount() + int(inicio_t1)
+cod_rubricas = {c for c in cad if isinstance(c, int)} | set(exp["_cod"])
+for i_ in lanc.index[lanc["_lanc"] < 0]:
+    usados = set(lanc.loc[(lanc["_s"] == lanc.at[i_, "_s"]) & (lanc["_tipo"] == lanc.at[i_, "_tipo"]), "_lanc"])
+    lanc.at[i_, "_lanc"] = next(c for c in range(9999, 0, -1) if c not in usados and c not in cod_rubricas)
+lanc["_lanc"] = lanc["_lanc"].astype(int)
+mapa_lanc = dict(zip(zip(lanc["_s"], lanc["_tipo"], lanc["_gk"]), lanc["_lanc"]))
+exp["_lanc"] = [mapa_lanc[k_] for k_ in zip(exp["_s"], exp["_tipo"], exp["_gk"])]
+exp = exp.sort_values(["_s", "_tipo", "_lanc", "_cod"], kind="stable").reset_index(drop=True)
+lanc = lanc.sort_values(["_s", "_tipo", "_lanc"], kind="stable").reset_index(drop=True)
+n = len(lanc)
 
 evento = pd.DataFrame({
     COLS_EVENTO[0]: [emp] * n,
-    COLS_EVENTO[1]: exp["_sep"].tolist(),
-    COLS_EVENTO[2]: exp["_lanc"].tolist(),          # Código Sequencial do lançamento (= rubrica; sequencial 1..N no Tipo 1 em partidas múltiplas)
-    COLS_EVENTO[3]: exp["_tipo"].tolist(),
-    COLS_EVENTO[4]: exp["_desc"].tolist(),          # "1 - Horas Normais" (máx. 40)
-    COLS_EVENTO[5]: [para_int(v) for v in exp["_deb"]],
-    COLS_EVENTO[6]: [para_int(v) for v in exp["_cred"]],
-    COLS_EVENTO[7]: [para_int(v) for v in exp["_hist"]],
+    COLS_EVENTO[1]: lanc["_sep"].tolist(),
+    COLS_EVENTO[2]: lanc["_lanc"].tolist(),         # Código Sequencial do lançamento
+    COLS_EVENTO[3]: lanc["_tipo"].tolist(),
+    COLS_EVENTO[4]: lanc["_desc"].tolist(),         # "EMPRÉSTIMO CONSIGNADO" / "1 - HORAS NORMAIS" (máx. 40)
+    COLS_EVENTO[5]: [para_int(v) for v in lanc["_deb"]],
+    COLS_EVENTO[6]: [para_int(v) for v in lanc["_cred"]],
+    COLS_EVENTO[7]: [para_int(v) for v in lanc["_hist"]],
     COLS_EVENTO[8]: [complemento] * n,
 }, columns=COLS_EVENTO)
 
 integra = pd.DataFrame({
-    COLS_INTEGRA[0]: [emp] * n,
+    COLS_INTEGRA[0]: [emp] * len(exp),
     COLS_INTEGRA[1]: exp["_sep"].tolist(),
     COLS_INTEGRA[2]: exp["_lanc"].tolist(),         # aponta para o lançamento da rubrica/item
     COLS_INTEGRA[3]: exp["_tipo"].tolist(),
     COLS_INTEGRA[4]: exp["_cod"].tolist(),          # código da rubrica/item (negativo = item de líquido)
 }, columns=COLS_INTEGRA).drop_duplicates().reset_index(drop=True)
 
-cortadas = sum(1 for c, d in zip(exp["_cod"], exp["Descrição"])
-               if c > 0 and len(f"{c} - {caixa_mista(d)}") > LIM_DESC_EVENTO)
+cortadas = 0 if agrupar else sum(1 for c, d in zip(exp["_cod"], exp["Descrição"])
+                                 if c > 0 and len(f"{c} - {caixa_mista(d)}") > LIM_DESC_EVENTO)
+lista_rub = exp.groupby(["_s", "_tipo", "_lanc"])["_cod"].agg(list)
+df_lanc = pd.DataFrame({
+    "Separador": lanc["_sep"], "Tipo": [f"{t} - {TIPOS_LAYOUT.get(t, '')}" for t in lanc["_tipo"]],
+    "Código": lanc["_lanc"], "Descrição": lanc["_desc"],
+    "Débito": lanc["_deb"], "Desc. Débito": [caixa_mista(res.desc.get(v, "")) for v in lanc["_deb"]],
+    "Crédito": lanc["_cred"], "Desc. Crédito": [caixa_mista(res.desc.get(v, "")) for v in lanc["_cred"]],
+    "Qtde. de rubricas": [len(lista_rub[k_]) for k_ in zip(lanc["_s"], lanc["_tipo"], lanc["_lanc"])],
+    "Rubricas/itens": [", ".join(map(str, lista_rub[k_])) for k_ in zip(lanc["_s"], lanc["_tipo"], lanc["_lanc"])],
+})
+lanc_da_rubrica = dict(zip(zip(exp["_s"], exp["_tipo"], exp["_cod"]), exp["_lanc"]))
 
 # sem o código da empresa o bloqueio já aparece uma vez ("falta o código"): a conformidade confere o resto
 emp_conf = {COLS_EVENTO[0]: emp if empresa_ok else 0}
@@ -3278,7 +3491,7 @@ cfg_out = {
     "bloqueio_extra": bloq_extra, "raizes": raizes,
     "mesma_rescisao": mesma_resc_cfg, "mesma_ferias": mesma_fer, "manter_exclusivas": manter_excl,
     "partidas_multiplas": modo_multi, "liquidos": liquidos_sel, "filantropica": filant, "leiaute": leiaute_num,
-    "inicio_tipo1": int(inicio_t1),
+    "inicio_tipo1": int(inicio_t1), "formato": formato,
     "colunas": {k: v for k, v in sel.items() if v and v != "(nenhuma)"},
 }
 if modo_cad:
@@ -3288,7 +3501,11 @@ else:
         if chave in cfg:
             cfg_out[chave] = cfg[chave]
 
-conf_abas = {"conferencia": ed}
+conf_abas = {"conferencia": ed.assign(**{"Lançamento": [
+    lanc_da_rubrica.get((str(para_int(s_)), TIPO_INTEGRACAO.get(sc_), para_int(c_)), "")
+    for s_, sc_, c_ in zip(ed["Separador"], ed["Seção"], ed["Código"])]})}
+if n and agrupar:
+    conf_abas["lancamentos"] = df_lanc
 if not manuais.empty:
     conf_abas["configurar_manual"] = manuais
 if checagens:
@@ -3340,7 +3557,8 @@ st.download_button(f"⬇️ Baixar arquivos da importação via tabela (.zip com
 if motivos:
     st.caption("🔒 Download liberado quando resolver: " + "; ".join(motivos) + ".")
 else:
-    st.caption(f"{len(evento)} lançamentos e {len(integra)} vínculos · leiaute "
+    st.caption(f"{len(evento)} lançamentos e {len(integra)} vínculos"
+               + (f" ({FORMATO_GRUPO.lower()})" if agrupar else "") + " · leiaute "
                + ("✅ conforme" if not erros_layout else "❌ com erro") + f" ({len(checagens)} verificações)"
                + (f" · {cortadas} descrição(ões) cortada(s) em {LIM_DESC_EVENTO} caracteres" if cortadas else ""))
 c1_, c2, c3 = st.columns(3)
@@ -3355,6 +3573,14 @@ c3.download_button("💾 Salvar configuração da empresa (.json)",
                    json.dumps(cfg_out, ensure_ascii=False, indent=2).encode("utf-8"),
                    file_name=f"config_folha_emp{cod_empresa}.json", mime="application/json")
 
+with st.expander(f"📚 Lançamentos — {len(evento)} lançamento(s) para {len(integra)} rubrica(s)/item(ns)"
+                 + (" (agrupados por tema, modelo 9995)" if agrupar else "")):
+    if n:
+        st.dataframe(df_lanc.astype(str), hide_index=True, use_container_width=True)
+    st.caption("Agrupado: rubricas com o mesmo nome de lançamento e as mesmas contas ficam juntas. Para tirar uma rubrica "
+               "do grupo, troque a 'Descrição Lançamento' dela no Passo 3; para juntar, use o mesmo nome e as mesmas "
+               "contas. Itens de Empresa, Provisão e Outras Informações continuam um por item." if agrupar else
+               "Um lançamento por rubrica/item: o código do lançamento é o código da rubrica.")
 with st.expander("Como importar na Domínio (importação via tabela)"
                  + (f" — {len(resumo_partes)} partes" if len(resumo_partes) > 1 else ""),
                  expanded=len(resumo_partes) > 1 and not motivos):
