@@ -66,10 +66,11 @@ Motor 100% determinístico (regex + regras de substring). Sem IA, sem APIs, sem 
 - Entidade filantrópica: gera também os itens de isenção (25 a 36) como estorno do INSS patronal.
 - PIS sobre a folha (itens de PIS da Empresa, da Provisão e das compensações): só é integrado em entidade
   filantrópica ou quando o plano tem conta de despesa de PIS s/ folha; nas demais empresas fica em "Não integrar".
-- Pagamento pelo banco (opção, vem desmarcada; duas contas): com a conta do banco informada, gera o pagamento da folha
-  (item Líquido Folha: D Salários a Pagar × C Banco), do pró-labore (Líquido Empregador, se a empresa usa a conta),
-  das férias (Líquido Férias: D Adiantamento de Férias, a conta que a 937 credita) e da rescisão (a 51 Líquido
-  Rescisão credita o banco). Os itens de líquido são selecionados na tela; 13º e adiantamentos não mudam.
+- Pagto. Encargos (Tipo 7) e Pagto. Folha (Tipo 8) (opção, vem desmarcada): com a conta do banco informada, preenche as
+  duas guias como na empresa padrão 9995 — INSS, FGTS, IRRF, PIS e contribuição sindical (débito na obrigação, juros
+  e multa de mora na despesa, crédito no banco; parte 4 do .zip, com os 6 campos de juros e multa) e folha,
+  pró-labore, férias (débito no Adiantamento de Férias, que a 937 credita) e rescisão (débito em Rescisões a
+  Pagar). 13º e adiantamentos ficam com o financeiro.
 - Código da empresa: obrigatório e digitado pelo usuário (o código do cadastro/relatório não é usado).
 - Conferências: chave única do lançamento (empresa+separador+código+tipo), cada rubrica em um só lançamento
   em cada empresa+separador+tipo, verificação do líquido e conformidade com FOINTEGCONT/FOINTEGCONTEVE.
@@ -135,11 +136,35 @@ LIQUIDOS_PADRAO = [-1, -2, -3, -4, -5, -7]
 # Duas contas: o item Líquido 13º (13º integral) transfere o líquido de Salários a Pagar para 13º Salário a Pagar
 COD_LIQ_13 = -4
 NOME_LIQ_13 = "13º SALÁRIO A PAGAR"
-# Pagamento pelo banco (opção): item de líquido -> (lançamento, conta debitada). A férias debita a conta que a 937
-# credita (Adiantamento de Férias); sem a 937 no arquivo, o passivo do cálculo de férias.
-PAGAMENTOS_BANCO = [(-1, "PAGAMENTO DA FOLHA", ["SAL_PAGAR"]), (-5, "PAGAMENTO DO PRÓ-LABORE", ["PROLAB_PAGAR"]),
-                    (-7, "PAGAMENTO DE FÉRIAS", None)]
-NOME_PAG_RESC = "PAGAMENTO DA RESCISÃO"
+# Pagto. Encargos (Tipo 7) e Pagto. Folha (Tipo 8), como na empresa padrão 9995: o pagamento dá baixa na obrigação
+# contra o banco. (tipo, lançamento, descrição, contas debitadas, histórico, complemento, só se a obrigação é usada,
+# itens da guia). Férias (contas None) debita a conta que a 937 credita: o recibo é pago antes do mês do gozo.
+TIPO_PAGTO_ENC, TIPO_PAGTO_FOLHA = 7, 8
+COMP_ENCARGO = "<<Encargo>>  <<Competencia>> "
+HIST_JUROS, HIST_MULTA = "98", "105"
+CAMPOS_JUROS_MULTA = ["DEB_JUROS", "HIST_JUROS", "HIST_JUROS_COMP", "DEB_MULTA", "HIST_MULTA", "HIST_MULTA_COMP"]
+PAGTO_LANCAMENTOS = [
+    (7, 1, "INSS", ["INSS_REC"], "106", COMP_ENCARGO, False, [1, 2, 12, 15, 20, 90, 91]),
+    (7, 2, "FGTS", ["FGTS_REC"], "106", COMP_ENCARGO, False, [3, 6, 13, 14, 16, 17, 98, 99, 100, 101]),
+    (7, 3, "IRRF", ["IRRF_REC"], "106", COMP_ENCARGO, False, [4, 21, 47]),
+    (7, 4, "PIS", ["PIS_REC"], "106", COMP_ENCARGO, True, [5]),
+    (7, 5, "CONTRIBUIÇÃO SINDICAL", ["SIND_REC"], "106", COMP_ENCARGO, True, [7, 8, 9, 10]),
+    (8, 1, "FOLHA", ["SAL_PAGAR"], "117", "<<Competencia>> - <<Nome do Empregado>> ", False, [1, 17]),
+    (8, 2, "FÉRIAS", None, "118", "- <<Nome do Empregado>> ", False, [2]),
+    (8, 3, "PRÓ-LABORE", ["PROLAB_PAGAR"], "120", "<<Competencia>> - <<Nome do Empregado>> ", True, [4]),
+    (8, 4, "RESCISÃO", ["RESC_PAGAR", "SAL_PAGAR"], "119", "- <<Nome do Empregado>>  ", False, [6]),
+]
+ITENS_PAGTO = {
+    7: {1: "INSS mensal", 2: "INSS 13º", 12: "INSS Complementar", 15: "INSS CCT Complementar",
+        20: "INSS Receita Bruta Serviço", 90: "Contribuição Previdenciária Mensal", 91: "Contribuição Previdenciária 13º",
+        3: "FGTS", 6: "GRRF", 13: "FGTS Complementar", 14: "GRRF Complementar", 16: "FGTS CCT Complementar",
+        17: "GRRF CCT Complementar", 98: "FGTS Rescisório", 99: "FGTS Resc. Complementar",
+        100: "FGTS Resc. Complementar CCT", 101: "FGTS 13º", 4: "IRRF", 21: "IRRF Participação Lucros",
+        47: "IRRF Doméstico", 5: "PIS", 7: "Contr.Associativa", 8: "Contr.Confederativa", 9: "Contr.Assistencial",
+        10: "GRCS Empregados"},
+    8: {1: "Líquido Folha", 17: "Líquido Convocação Intermitente", 2: "Líquido Férias", 4: "Líquido Empregador",
+        6: "Líquido Rescisão"},
+}
 FORMATO_GRUPO = "Agrupado por tema (modelo 9995)"
 FORMATO_RUBRICA = "Um lançamento por rubrica"
 FORMATOS = [FORMATO_GRUPO, FORMATO_RUBRICA]
@@ -162,10 +187,11 @@ CAMPOS_INTEGRA = ["CODI_EMP", "I_SEPARADOR", "I_CODIGO", "TIPO", "I_EVENTOS"]
 # parte -> (pasta, título, campo de FOINTEGCONT com Valor fixo = NULO no leiaute)
 PARTES = {1: ("parte_1_duas_contas", "lançamentos com débito e crédito", None),
           2: ("parte_2_so_debito", "lançamentos só a débito (proventos)", "CONTA_CRED"),
-          3: ("parte_3_so_credito", "lançamentos só a crédito (descontos e líquidos)", "CONTA_DEB")}
+          3: ("parte_3_so_credito", "lançamentos só a crédito (descontos e líquidos)", "CONTA_DEB"),
+          4: ("parte_4_pagto_encargos", "Pagto. Encargos (com juros e multa)", None)}
 
 TIPOS_LAYOUT = {1: "Folha mensal", 2: "Empresa", 3: "Férias", 4: "Rescisão",
-                5: "Prov. Férias", 6: "Prov. 13", 10: "Outras Informações"}
+                5: "Prov. Férias", 6: "Prov. 13", 7: "Pagto. Encargos", 8: "Pagto. Folha", 10: "Outras Informações"}
 TIPO_INTEGRACAO = {  # seção do relatório -> código do layout (None = não importável)
     "Folha Normal": 1, "Adiantamento": 1, "13º Salário": 1,
     "Empresa": 2, "Férias": 3, "Rescisão": 4,
@@ -937,6 +963,12 @@ ALVOS = {
     "JCP": (RS, "Juros sobre o Capital Próprio (despesa)", [(["JUROS", "CAPITAL PROPRIO"], ["PAGAR", "RECEB*", "RECEITA*"]),
                                                            (["JCP"], ["PAGAR", "RECEB*", "RECEITA*"])]),
     "MULTA_TRANSITO": (RS, "Multas de Trânsito", [(["MULTA*", "TRANSITO"], [])]),
+    # Pagto. Encargos: juros e multa pagos com a guia em atraso (despesas financeiras; a multa de preferência no grupo
+    # de juros e multas de mora, como na 9995)
+    "JUROS_MORA": (RS, "Juros de Mora", [(["JUROS", "MORA"], ["CAPITAL PROPRIO", "APROPRIAR", "RECEB*", "COBRAD*"]),
+                                         (["JUROS PASSIVOS"], [])]),
+    "MULTA_MORA": (RS, "Multas de Mora", [(["MULTA*", "MORA", "JUROS"], ["TRANSITO", "COBRAD*"]),
+                                          (["MULTA*", "MORA"], ["TRANSITO", "COBRAD*"]), (["MULTAS PASSIVAS"], [])]),
     "CPRB_DED": (RR, "(-) INSS Receita Bruta (CPRB)", [
         (["INSS", "RECEITA BRUTA"], ["RECOLHER", "PAGAR"]), (["CPRB"], ["RECOLHER", "PAGAR"]),
         (["CONTRIBUIC*", "PREVIDENCIARIA*", "RECEITA*"], ["RECOLHER", "PAGAR"])]),
@@ -999,7 +1031,7 @@ GENERICOS = {"FOLHA*", "OBRIGAC*", "PESSOAL", "OUTRAS"}
 # termos genéricos que só valem no nome da própria conta, nunca vindos do grupo ("Outras Obrigações > Telefone a
 # pagar" não é "Outras contas a pagar" da folha)
 SO_NO_NOME = GENERICOS | {"ENCARGO*", "SOCIAIS", "TAXAS", "CONTRIBUIC*", "TRIBUTOS FEDERAIS", "IMPOSTOS FEDERAIS",
-                          "BENEFICIO*"}
+                          "BENEFICIO*", "MULTA*"}
 LONGO_PRAZO = ("NAO CIRCULANTE", "LONGO PRAZO", "EXIGIVEL A LONGO*", "REALIZAVEL A LONGO*")
 # como a conta foi achada (0 a 4); as fracas e os empates vão para "Revisar"
 COMO = {0: "pelo nome", 1: "pelo nome e grupo", 2: "só pelo grupo", 3: "pelo nome, no Passivo",
@@ -2286,7 +2318,7 @@ def checar_layout(evento: pd.DataFrame, integra: pd.DataFrame, multi: bool = Fal
         f"{int((evento[c_com].astype(str).str.len() > LIM_COMP_HIST).sum())} acima do limite"
         if (evento[c_com].astype(str).str.len() > LIM_COMP_HIST).any() else "")
     tipos_fora = sorted({t for t in evento[c_tip].tolist() if t not in TIPOS_LAYOUT})
-    add("Aba evento: tipo da integração no conjunto gerado (1, 2, 3, 4, 5, 6, 10)", "Erro",
+    add("Aba evento: tipo da integração no conjunto gerado (1 a 8 e 10)", "Erro",
         f"tipos não previstos: {tipos_fora}" if tipos_fora else "")
     n_deb, n_cred = evento[c_deb].map(e_nulo), evento[c_cred].map(e_nulo)
     ambos_nulos = n_deb & n_cred
@@ -2440,17 +2472,21 @@ def _sql(linhas) -> bytes:
     return ("\r\n".join(linhas) + "\r\n").encode("utf-8-sig")
 
 
-def pacote_importacao(evento, integra, emp, leiaute="", gerado_em=None):
+def pacote_importacao(evento, integra, emp, leiaute="", gerado_em=None, extras=None):
     """.zip da importação via tabela: TXT de cada parte, estrutura dos arquivos, LEIA-ME, scripts do leiaute (com o
     número do leiaute) e de conferência. Retorna (bytes, {parte: (lançamentos, vínculos)}, passos).
     Os itens de líquido (código negativo no Tipo 1) ficam fora do integra.txt: a importação via tabela só aceita
-    rubrica cadastrada ("Evento -4 não existe para a empresa") e o vínculo deles é feito na tela da Domínio."""
+    rubrica cadastrada ("Evento -4 não existe para a empresa") e o vínculo deles é feito na tela da Domínio.
+    O Pagto. Encargos (Tipo 7) vai na parte 4, com os campos de juros e multa (extras: {(separador, código): valores
+    de CAMPOS_JUROS_MULTA})."""
+    extras = extras or {}
     c_emp, c_sep, c_cod, c_tip, c_des = COLS_EVENTO[:5]
     c_deb, c_cred = COLS_EVENTO[5], COLS_EVENTO[6]
     i_emp, i_sep, i_cod, i_tip, i_rub = COLS_INTEGRA
     vinc_tela = vinculos_na_tela(integra)
     integra = integra.drop(vinc_tela.index)
-    ev = evento.assign(_parte=[parte_do_lancamento(d, c) for d, c in zip(evento[c_deb], evento[c_cred])])
+    ev = evento.assign(_parte=[4 if t == TIPO_PAGTO_ENC else parte_do_lancamento(d, c)
+                               for d, c, t in zip(evento[c_deb], evento[c_cred], evento[c_tip])])
     da_chave = {k: p for k, p in zip(map(tuple, ev[[c_emp, c_sep, c_cod, c_tip]].values.tolist()), ev["_parte"])}
     it = integra.assign(_parte=[da_chave.get(k, 1) for k in
                                 map(tuple, integra[[i_emp, i_sep, i_cod, i_tip]].values.tolist())])
@@ -2464,11 +2500,18 @@ def pacote_importacao(evento, integra, emp, leiaute="", gerado_em=None):
         cols = [COLS_EVENTO[CAMPOS_EVENTO.index(c)] for c in campos]
         e_p, i_p = ev[ev["_parte"] == p], it[it["_parte"] == p]
         pref = f"{pasta}/" if em_pastas else ""
-        arquivos[f"{pref}evento.txt"] = _txt(e_p[cols].values.tolist())
+        linhas_p = e_p[cols].values.tolist()
+        if p == 4:
+            linhas_p = [lin + list(extras.get((str(lin[1]), int(lin[2])), [""] * len(CAMPOS_JUROS_MULTA)))
+                        for lin in linhas_p]
+        arquivos[f"{pref}evento.txt"] = _txt(linhas_p)
         arquivos[f"{pref}integra.txt"] = _txt(i_p[COLS_INTEGRA].values.tolist())
         resumo[p] = (len(e_p), len(i_p))
         for pos, (c, d) in enumerate(zip(campos, cols), 1):
             estrutura.append([f"{pref}evento.txt", pos, TAB_EVENTO, c, d])
+        if p == 4:
+            for pos, c in enumerate(CAMPOS_JUROS_MULTA, len(campos) + 1):
+                estrutura.append([f"{pref}evento.txt", pos, TAB_EVENTO, c, "Juros/multa do Pagto. Encargos"])
         if nulo:
             estrutura.append([f"{pref}evento.txt", "", TAB_EVENTO, nulo, "Valor fixo = NULO no leiaute (fora do TXT)"])
         for pos, (c, d) in enumerate(zip(CAMPOS_INTEGRA, COLS_INTEGRA), 1):
@@ -2486,18 +2529,28 @@ def pacote_importacao(evento, integra, emp, leiaute="", gerado_em=None):
                  "código existente." if em_pastas else ".")]
     if em_pastas:
         estado = None
+        campos_jm = ", ".join(CAMPOS_JUROS_MULTA)
         for p in usadas:
             pasta, titulo, nulo = PARTES[p]
-            ajuste = ("normal (CONTA_DEB e CONTA_CRED lidos do arquivo)" if not nulo else
-                      f"{nulo} com Valor fixo = NULO" + ("" if estado is None else
-                                                         f" e {estado} de volta para 'lido do arquivo'"))
+            if p == 4:
+                ajuste = (("normal (CONTA_DEB e CONTA_CRED lidos do arquivo)" if estado is None else
+                           f"{estado} de volta para 'lido do arquivo'")
+                          + f" e com os campos {campos_jm} lidos do arquivo, depois de COMP_HIST")
+            else:
+                ajuste = ("normal (CONTA_DEB e CONTA_CRED lidos do arquivo)" if not nulo else
+                          f"{nulo} com Valor fixo = NULO" + ("" if estado is None else
+                                                             f" e {estado} de volta para 'lido do arquivo'"))
             if p > 1 and leiaute.isdigit():
                 ajuste += f" (script leiaute_{n_lei}_antes_da_parte_{p}.sql)"
             passos.append(f"Parte {p} — {titulo}: {resumo[p][0]} lançamento(s). Leiaute: {ajuste}. Importe "
                           f"{pasta}/evento.txt e depois {pasta}/integra.txt.")
             estado = nulo
-        passos.append(f"No fim, volte {estado} para 'lido do arquivo' (leiaute normal)"
-                      + (f" — script leiaute_{n_lei}_restaurar.sql." if leiaute.isdigit() else "."))
+        if 4 in usadas:
+            passos.append(f"No fim, tire do leiaute os campos {campos_jm} (ou deixe-os com Valor fixo = NULO): "
+                          "o leiaute volta ao normal.")
+        elif estado:
+            passos.append(f"No fim, volte {estado} para 'lido do arquivo' (leiaute normal)"
+                          + (f" — script leiaute_{n_lei}_restaurar.sql." if leiaute.isdigit() else "."))
     else:
         passos.append(f"Importe evento.txt e depois integra.txt com o leiaute normal (todos os campos lidos do "
                       f"arquivo): {resumo[1][0]} lançamento(s) e {resumo[1][1]} vínculo(s).")
@@ -2523,11 +2576,12 @@ def pacote_importacao(evento, integra, emp, leiaute="", gerado_em=None):
             "leiaute (posições em estrutura_arquivos.csv).",
             "   - Importe sempre o evento.txt antes do integra.txt: o vínculo precisa do lançamento gravado."]
     if em_pastas:
-        leia += ["", "POR QUE EM PARTES (lançamentos de uma só conta)",
+        leia += ["", "POR QUE EM PARTES",
                  "   A importação via tabela grava 0 em campo numérico vazio lido do arquivo, e nenhum texto no TXT "
                  "vira branco. O lado sem conta só fica em branco (NULL) com o campo no leiaute em Valor fixo = NULO — "
                  "e campo com valor fixo não ocupa coluna no TXT. Por isso a parte 2 vai sem a coluna CONTA_CRED e a "
-                 "parte 3 sem a coluna CONTA_DEB.",
+                 "parte 3 sem a coluna CONTA_DEB. A parte 4 (Pagto. Encargos) tem 6 colunas a mais, com a conta e o "
+                 "histórico de juros e de multa: só ela usa esses campos no leiaute.",
                  "", "AJUSTE DO LEIAUTE (escolha um jeito)",
                  "   a) Na tela da importação por leiaute: tabela FOINTEGCONT, campo indicado em cada parte -> "
                  "Valor fixo = NULO.",
@@ -2554,7 +2608,9 @@ def pacote_importacao(evento, integra, emp, leiaute="", gerado_em=None):
             if p > 1:
                 arquivos[f"leiaute_{n_lei}_antes_da_parte_{p}.sql"] = _sql(
                     [f"-- Leiaute {n_lei}: antes da parte {p} ({PARTES[p][1]})",
-                     "-- Execute no Interactive SQL (dbisql); depois feche e abra a tela de importação.", ""]
+                     "-- Execute no Interactive SQL (dbisql); depois feche e abra a tela de importação."]
+                    + ([f"-- Inclua também na tela do leiaute, depois de COMP_HIST e lidos do arquivo: "
+                        + ", ".join(CAMPOS_JUROS_MULTA)] if p == 4 else []) + [""]
                     + _sql_leiaute(n_lei, nulo))
             estado = nulo
         arquivos[f"leiaute_{n_lei}_restaurar.sql"] = _sql(
@@ -2838,17 +2894,21 @@ def plano_atualizacao(atual_l, atual_v, evento, integra, nao_integrar=frozenset(
                                           "Crédito", "Qtde", "Rubricas/itens", "O que muda"]).fillna("")
     return dict(plano=plano, evento=pd.DataFrame(ev_novo, columns=COLS_EVENTO),
                 integra=pd.DataFrame(in_novo, columns=COLS_INTEGRA), erros=erros,
+                cod_origem={(s_, c_novo): c_alvo for (s_, t_, c_alvo), c_novo in novos.items()
+                            if t_ == TIPO_PAGTO_ENC},
                 n_excluir=sum(len(set(v)) for k_l, v in excluir.items() if k_l not in vazios),
                 n_vazios=len(vazios), n_alterar=len(alterar), n_novos=len(ev_novo), n_entra=len(destino),
                 n_ok=len(alvo_v) - len(mover) - sum(1 for k_l in alterar if alterar[k_l] == "contas"
                                                      for _ in rub_do.get(k_l, [])))
 
 
-def pacote_atualizacao(plano_at, emp, leiaute="", gerado_em=None):
+def pacote_atualizacao(plano_at, emp, leiaute="", gerado_em=None, extras=None):
     """.zip só com a atualização: o plano em CSV (o que fazer na tela), os TXT dos lançamentos novos e dos vínculos
     que mudam e o LEIA-ME."""
     ev, it = plano_at["evento"], plano_at["integra"]
-    base, resumo, passos = pacote_importacao(ev, it, emp, leiaute, gerado_em)
+    base, resumo, passos = pacote_importacao(ev, it, emp, leiaute, gerado_em, extras={
+        (s_, c_novo): (extras or {})[(s_, c_alvo)] for (s_, c_novo), c_alvo in plano_at["cod_origem"].items()
+        if (s_, c_alvo) in (extras or {})})
     with zipfile.ZipFile(io.BytesIO(base)) as z:
         arquivos = {nm: z.read(nm) for nm in z.namelist()
                     if not nm.startswith(("corrigir_contas_zero", "conferir_antes_de_importar"))}
@@ -3023,19 +3083,17 @@ with st.sidebar:
                                   "Salários a Pagar e o item Líquido 13º transfere o líquido para 13º a Pagar. Em "
                                   "partidas múltiplas o 13º já vai direto, pelos itens de líquido.")
     dec_direto = dec_direto and not modo_multi
-    banco_on = st.checkbox("Gerar o pagamento pelo banco (folha, férias e rescisão)", key="w_banco", disabled=modo_multi,
-                           help="Desmarcado (padrão): o pagamento é lançado pelo financeiro. Marcado: gera os lançamentos "
-                                "do pagamento contra a conta do banco — folha (D Salários a Pagar, item Líquido Folha), "
-                                "pró-labore (item Líquido Empregador, se houver), férias (D Adiantamento de Férias, "
-                                "item Líquido Férias) e rescisão (a 51 Líquido Rescisão credita o banco). Os itens de "
-                                "líquido não entram na importação: são selecionados na tela. O lançamento sai na data "
-                                "configurada para o cálculo na Domínio. 13º e adiantamentos não mudam. Não lance esses "
-                                "pagamentos de novo no financeiro.")
+    banco_on = st.checkbox("Gerar Pagto. Folha e Pagto. Encargos (pagamento pelo banco)", key="w_banco",
+                           help="Desmarcado (padrão): o pagamento é lançado pelo financeiro. Marcado: preenche as guias "
+                                "Pagto. Encargos (INSS, FGTS, IRRF, PIS e contribuição sindical: débito na obrigação, "
+                                "juros e multa na despesa, crédito no banco) e Pagto. Folha (folha, pró-labore, férias "
+                                "e rescisão: débito na obrigação, crédito no banco), como na empresa padrão 9995. "
+                                "13º e adiantamentos continuam com o financeiro. Não lance esses pagamentos de novo "
+                                "no financeiro.")
     conta_banco = ""
-    if banco_on and not modo_multi:
+    if banco_on:
         conta_banco = txt_cel(st.text_input("Conta do banco (código reduzido)", key="w_conta_banco",
-                                            placeholder="ex.: 7"))
-    banco_on = banco_on and not modo_multi
+                                            placeholder="ex.: 8"))
     liquidos_sel, inicio_t1 = [], 1
     if modo_multi:
         st.session_state["w_liquidos"] = [int(x) for x in st.session_state["w_liquidos"] if int(x) in LIQUIDOS]
@@ -3340,7 +3398,7 @@ for it in itens:
     d, sec = norm(it["descricao"]), it["secao"]
     k = it["sep_cod"] or SEP_SEM
     prefixo, nat, reg = mapa_grupos[k], None, None
-    liq, pag_banco = passivo_secao(d), False
+    liq = passivo_secao(d)
     if sec == "Empresa":
         tipo = "Item (Empresa)"
         deb, cred, obs, rev, origem, nat = classificar_item_empresa(it["codigo"], d, baixa_prov, filant, prov_pis)
@@ -3368,19 +3426,14 @@ for it in itens:
             deb, cred, obs, rev = classificar_provento(d, baixa_prov)
         deb, cred, obs, rev = aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov)
         deb, cred, liq = ajustar_passivo(tipo, d, sec, reg, deb, cred, proprios, dec_direto)
-        liq_resc = tipo == "Desconto" and cred[:1] == ["RESC_PAGAR"] and tem(d, "LIQUIDO")
-        if liq_resc and banco_ok and ("Rescisão" not in proprios or sec == "Rescisão"):
-            pag_banco = True
-            obs = ("Líquido da rescisão pago pelo banco: " + ("D Rescisões a Pagar × C Banco" if "Rescisão" in proprios
-                                                         else "D Salários a Pagar × C Banco"))
-        elif "Rescisão" in proprios and tipo == "Desconto" and cred[:1] == ["RESC_PAGAR"]:
+        if "Rescisão" in proprios and tipo == "Desconto" and cred[:1] == ["RESC_PAGAR"]:
             deb, cred, rev = [], [], False
             obs = ("Com a Rescisão em configuração própria, o cálculo já credita Rescisões a Pagar — não integrar "
                    "(levaria o líquido para lá duas vezes)")
     if grupo_socio and (e_socio(d) or nat == "INSS_SOCIO" or (nat == "ISENCAO" and tem(d, "PRO LAB*"))):
         prefixo = grupo_socio
     regras.append(dict(it=it, d=d, sec=sec, k=k, prefixo=prefixo, tipo=tipo, origem=origem,
-                       deb=deb, cred=cred, obs=obs, rev=rev, nat=nat, liq=liq, banco=pag_banco,
+                       deb=deb, cred=cred, obs=obs, rev=rev, nat=nat, liq=liq,
                        natureza=txt_cel(reg.get("nat_desc")) if reg else ""))
 
 n_isencao_ign = sum(1 for r in regras if r["nat"] == "ISENCAO") if not filant else 0
@@ -3415,6 +3468,9 @@ if n_isencao_ign:
 # ---------- 3. Mapa de contas ----------
 st.subheader("Passo 2 · Contas do plano usadas nos lançamentos")
 pares = {Resolvedor.chave(a, ""): (a, "") for a in COLAB_ALVOS}
+if banco_ok:
+    for a in ("INSS_REC", "FGTS_REC", "IRRF_REC", "PIS_REC", "SIND_REC", "JUROS_MORA", "MULTA_MORA"):
+        pares.setdefault(Resolvedor.chave(a, ""), (a, ""))
 for r in regras:
     for a in r["deb"] + r["cred"]:
         pares.setdefault(Resolvedor.chave(a, r["prefixo"]), (a, r["prefixo"]))
@@ -3515,8 +3571,6 @@ for r in regras:
     tipo_int = TIPO_INTEGRACAO.get(sec)
     dc, dd, ad = res.resolver(r["deb"], r["prefixo"])
     cc_, cd, ac = res.resolver(r["cred"], r["prefixo"])
-    if r.get("banco"):
-        cc_, cd, ac = conta_banco, banco_desc, ""
     alertas = [a for a in (ad, ac) if a]
     if dc and dc == cc_:
         dc, dd = "", ""
@@ -3561,8 +3615,6 @@ for r in regras:
     desc_lanc = ""
     if r["tipo"] == "Líquido":
         desc_lanc = NOME_LIQ_13
-    elif r.get("banco") and agrupar:
-        desc_lanc = NOME_PAG_RESC
     elif agrupar and tipo_int in TIPOS_AGRUPADOS and sec not in SECOES_DE_ITENS:
         desc_lanc = tema_lancamento(r["tipo"], r["d"], alvo_do_tema(res, r["deb"], r["prefixo"]),
                                     alvo_do_tema(res, r["cred"], r["prefixo"]),
@@ -3775,6 +3827,7 @@ exp["_lanc"] = exp["_cod"]                              # código do lançamento
 exp["_deb"] = [NULO if e_nulo(v) else txt_cel(v) for v in exp["Débito"]]
 exp["_cred"] = [NULO if e_nulo(v) else txt_cel(v) for v in exp["Crédito"]]
 exp["_hist"] = [txt_cel(hist_tipo.get(t)) or txt_cel(historico) for t in exp["_tipo"]]
+exp["_comp"] = complemento
 exp["_desc"] = [txt_cel(v) for v in exp["Descrição Lançamento"]]
 
 # A chave do lançamento (empresa + separador + código + tipo) é ÚNICA em FOINTEGCONT, e uma rubrica pertence
@@ -3815,30 +3868,42 @@ if modo_multi:
     if liq_sem_conta:
         st.error("❌ Sem conta para o(s) item(ns) de líquido: " + "; ".join(liq_sem_conta)
                  + ". Informe 'Salários a Pagar' (e Pró-labore/13º/Férias a Pagar, se usar) no Passo 2.")
+extras_enc, pag_sem_conta = {}, []
 if banco_ok:
-    # Pagamento pelo banco: lançamento de cada item de líquido (vinculado na tela) debitando a obrigação e
-    # creditando o banco. O pró-labore só entra se a empresa usa a conta; a férias debita o que a 937 credita.
+    # Pagto. Encargos (Tipo 7) e Pagto. Folha (Tipo 8), como na 9995: débito na obrigação que a folha credita e
+    # crédito no banco. PIS, contribuição sindical e pró-labore só entram se a obrigação é usada no arquivo; a férias
+    # debita a conta que a 937 credita (Adiantamento de Férias), porque o recibo é pago antes do mês do gozo.
     pag_rows, creds_ = [], set(exp["_cred"])
-    usadas_ = creds_ | set(exp["_deb"])
     c_sal = res.resolver(["SAL_PAGAR"], "")[0]
-    c_adfer = res.resolver(["ADIANT_FER", "ADIANT_SAL"], "")[0]
+    c_adfer = res.resolver(["ADIANT_FER"], "")[0]
+    c_juros = res.resolver(["JUROS_MORA"], "")[0]
+    c_multa = res.resolver(["MULTA_MORA"], "")[0]
+    if not c_juros:
+        pag_sem_conta.append("Juros de Mora (Pagto. Encargos)")
+    if not c_multa:
+        pag_sem_conta.append("Multas de Mora (Pagto. Encargos)")
     for k_sep in mapa_grupos:
         sep_l = para_int(k_sep)
-        for cod_l, nome_p, alvos_p in PAGAMENTOS_BANCO:
+        for tipo_p, cod_p, nome_p, alvos_p, hist_p, comp_p, se_usada, itens_p in PAGTO_LANCAMENTOS:
             if alvos_p is None:
-                alvos_p = (["ADIANT_FER", "ADIANT_SAL"] if c_adfer and c_adfer in creds_ else
+                alvos_p = (["ADIANT_FER"] if c_adfer and c_adfer in creds_ else
                            ["FER_PAGAR", "SAL_PAGAR"] if "Férias" in proprios else ["SAL_PAGAR"])
             conta_p = res.resolver(alvos_p, "")[0]
-            if cod_l == -5 and (not conta_p or conta_p == c_sal or conta_p not in usadas_):
+            if se_usada and (not conta_p or conta_p not in creds_ or (alvos_p == ["PROLAB_PAGAR"] and conta_p == c_sal)):
                 continue
             if not conta_p:
-                liq_sem_conta.append(f"{LIQUIDOS[cod_l][0]} (separador {k_sep})")
+                pag_sem_conta.append(f"{TIPOS_LAYOUT[tipo_p]} {nome_p} (separador {k_sep})")
                 continue
-            pag_rows.append({"_sep": sep_l, "_s": str(sep_l), "_tipo": 1, "_cod": cod_l, "_lanc": cod_l,
-                             "_deb": conta_p, "_cred": conta_banco, "_hist": txt_cel(historico),
-                             "_desc": nome_p, "Descrição": LIQUIDOS[cod_l][0], "Tipo": "Líquido"})
+            for item_p in itens_p:
+                pag_rows.append({"_sep": sep_l, "_s": str(sep_l), "_tipo": tipo_p, "_cod": item_p, "_lanc": cod_p,
+                                 "_deb": conta_p, "_cred": conta_banco, "_hist": hist_p, "_desc": nome_p,
+                                 "_comp": comp_p, "Descrição": ITENS_PAGTO[tipo_p][item_p], "Tipo": "Pagamento"})
+            if tipo_p == TIPO_PAGTO_ENC:
+                extras_enc[(str(sep_l), cod_p)] = [c_juros, HIST_JUROS, COMP_ENCARGO, c_multa, HIST_MULTA, COMP_ENCARGO]
     if pag_rows:
         exp = pd.concat([exp, pd.DataFrame(pag_rows)], ignore_index=True)
+    if pag_sem_conta:
+        st.error("❌ Pagto. Folha/Encargos sem conta: " + "; ".join(pag_sem_conta) + ". Informe no Passo 2.")
 
 # Lançamentos. Agrupado (modelo 9995): nos Tipos 1, 3 e 4 as rubricas com o mesmo separador, tipo, sentido (provento,
 # desconto, informativa), nome e contas formam um lançamento. Um por rubrica: cada rubrica/item é o seu lançamento.
@@ -3847,6 +3912,9 @@ em_grupo = exp["_tipo"].isin(TIPOS_AGRUPADOS) if agrupar else pd.Series(False, i
 exp["_gk"] = [f"{dr}|{ds}|{de}|{cr}|{h}" if g else f"#{c}"
               for g, c, dr, ds, de, cr, h in zip(em_grupo, exp["_cod"], exp["_dir"], exp["_desc"], exp["_deb"],
                                                 exp["_cred"], exp["_hist"])]
+# Pagto. Encargos/Folha: os itens de cada guia ficam no lançamento da 9995 (INSS, FGTS... / FOLHA, FÉRIAS...)
+e_pagto = exp["_tipo"].isin((TIPO_PAGTO_ENC, TIPO_PAGTO_FOLHA))
+exp.loc[e_pagto, "_gk"] = [f"P{int(c)}" for c in exp.loc[e_pagto, "_lanc"]]
 if agrupar and em_grupo.any():
     # mesmo nome com contas diferentes (ex.: INSS do empregado e do sócio): o nome ganha a conta que difere
     SUFIXO_CONTA = {"PROLAB_PAGAR": "SÓCIO", "AUTON_PAGAR": "AUTÔNOMO", "JCP_PAGAR": "JCP",
@@ -3910,7 +3978,7 @@ evento = pd.DataFrame({
     COLS_EVENTO[5]: [para_int(v) for v in lanc["_deb"]],
     COLS_EVENTO[6]: [para_int(v) for v in lanc["_cred"]],
     COLS_EVENTO[7]: [para_int(v) for v in lanc["_hist"]],
-    COLS_EVENTO[8]: [complemento] * n,
+    COLS_EVENTO[8]: lanc["_comp"].fillna(complemento).tolist(),
 }, columns=COLS_EVENTO)
 
 integra = pd.DataFrame({
@@ -3942,7 +4010,7 @@ checagens = (checar_layout(evento.assign(**emp_conf), integra.assign(**{COLS_INT
 erros_layout = [c for c in checagens if c["Nível"] == "Erro" and c["Resultado"] == "❌"]
 avisos_layout = [c for c in checagens if c["Nível"] == "Aviso" and c["Resultado"] == "⚠️"]
 
-zip_imp, resumo_partes, passos_imp = (pacote_importacao(evento, integra, emp, leiaute_num) if n
+zip_imp, resumo_partes, passos_imp = (pacote_importacao(evento, integra, emp, leiaute_num, extras=extras_enc) if n
                                       else (b"", {}, []))
 sem_cp = fora_do_cp1252(evento[COLS_EVENTO[4]].tolist() + [complemento]) if n else []
 if sem_cp:
@@ -3991,7 +4059,8 @@ if n:
     conf_abas["integra"] = integra
 
 bloqueio_import = (bool(erros_layout) or (not fora.empty and not forcar) or n == 0 or not empresa_ok
-                   or bool(liq_sem_conta) or (modo_multi and not liquidos_sel) or bool(banco_erro))
+                   or bool(liq_sem_conta) or (modo_multi and not liquidos_sel) or bool(banco_erro)
+                   or bool(pag_sem_conta))
 motivos = []
 if not empresa_ok:
     motivos.append("falta o código da empresa na Domínio (Passo 1)")
@@ -4007,6 +4076,8 @@ if modo_multi and not liquidos_sel:
     motivos.append("nenhum item de líquido selecionado")
 if banco_erro:
     motivos.append(banco_erro)
+if pag_sem_conta:
+    motivos.append(f"{len(pag_sem_conta)} conta(s) do Pagto. Folha/Encargos sem definição")
 
 desenhar_passos(ph_passos, 3 if bloqueio_import else 4)
 with ph_resumo.container():
@@ -4051,9 +4122,13 @@ if not vinc_tela.empty:
                                               vinc_tela[COLS_INTEGRA[4]]))
             + ". Grave e confira com conferir_itens_de_liquido_emp" + cod_empresa + ".sql (no .zip).")
 if banco_ok:
-    _pags = evento[(evento[COLS_EVENTO[3]] == 1) & (evento[COLS_EVENTO[6]].astype(str) == conta_banco)]
-    st.caption(f"🏦 Pagamento pelo banco {conta_banco} {banco_desc}: "
-               + "; ".join(f"{c_} - {d_}" for c_, d_ in zip(_pags[COLS_EVENTO[2]], _pags[COLS_EVENTO[4]]))
+    _pags = evento[evento[COLS_EVENTO[3]].isin((TIPO_PAGTO_ENC, TIPO_PAGTO_FOLHA))]
+    st.caption(f"🏦 Banco {conta_banco} {banco_desc} — "
+               + "; ".join(f"{TIPOS_LAYOUT[t_]}: " + ", ".join(f"{c_} {d_} (D{de_})" for c_, d_, de_ in
+                                                              zip(g_[COLS_EVENTO[2]], g_[COLS_EVENTO[4]],
+                                                                  g_[COLS_EVENTO[5]]))
+                           for t_, g_ in _pags.groupby(COLS_EVENTO[3]))
+               + (f". Juros D{c_juros} e multa D{c_multa} no Pagto. Encargos" if extras_enc else "")
                + ". Esses pagamentos saem da integração: não lance de novo no financeiro.")
 c1_, c2, c3 = st.columns(3)
 c1_.download_button("📄 Mesmo conteúdo em planilha (integra/evento)",
@@ -4104,7 +4179,7 @@ with st.expander("🔄 Empresa que já tem integração: gerar só a atualizaç�
                 st.success("✅ Simulação: aplicando o plano na integração atual, cada rubrica do arquivo novo fica num "
                            "lançamento com o débito e o crédito certos.")
             st.dataframe(plano_at["plano"].astype(str), hide_index=True, use_container_width=True)
-            zip_at, etapas_at = pacote_atualizacao(plano_at, emp, leiaute_num)
+            zip_at, etapas_at = pacote_atualizacao(plano_at, emp, leiaute_num, extras=extras_enc)
             st.download_button("⬇️ Baixar só a atualização (.zip)", zip_at,
                                file_name=f"atualizacao_folha_emp{cod_empresa}.zip", mime="application/zip",
                                disabled=bloqueio_import or bool(plano_at["erros"]), type="primary")
