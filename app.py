@@ -45,10 +45,11 @@ Motor 100% determinístico (regex + regras de substring). Sem IA, sem APIs, sem 
   Líquido 13º transfere o líquido para 13º Salário a Pagar (D Salários a Pagar × C 13º a Pagar). Em partidas
   múltiplas o 13º não passa por Salários a Pagar: os itens Líquido Adiantamento 13º e Líquido 13º creditam
   direto 13º a Pagar.
-- Adiantamento de 13º (1ª parcela), com a baixa contra a provisão: baixa a Provisão de 13º no mês em que é pago,
-  como o relatório de provisão da Domínio (D Provisão 13º × C passivo do 13º). No 13º integral (e na rescisão) o
-  desconto do adiantamento devolve à provisão (D passivo do 13º × C Provisão 13º) a parte que o 13º cheio debita
-  de novo. Sem provisão no plano, sem a baixa ou na bolsa de estágio, fica em Adiantamento de 13º (Ativo).
+- Adiantamento de 13º (1ª parcela): fica no Ativo (Adiantamento de 13º) até o 13º integral, como na 9995 — D Adiantamento
+  de 13º × C passivo do 13º em novembro; em dezembro o 13º integral baixa a provisão pelo valor cheio e o desconto da 1ª
+  parcela zera o Adiantamento de 13º. Opção '1ª parcela baixa a provisão em novembro' (como o relatório de provisão
+  com 'Descontar 13º pago no mês'): D Provisão 13º em novembro, e o desconto da 1ª parcela devolve à provisão o que o
+  13º cheio debita de novo. A bolsa de estágio fica sempre no Ativo.
 - Itens de líquido (código negativo, ex.: -4 Líquido 13º): o lançamento vai no evento.txt, mas o vínculo do item
   fica fora do integra.txt, porque a importação via tabela só aceita rubrica cadastrada ("Evento -4 não existe para
   a empresa"). O item é selecionado na tela Configurar Integração; o .zip traz o passo e a consulta de conferência.
@@ -1669,8 +1670,9 @@ def sem_provisao_13(d):
 
 
 def alvo_adiant(d, baixa_prov=False):
-    """O adiantamento de 13º baixa a provisão no mês da 1ª parcela, como o relatório de provisão da Domínio; o desconto
-    dele no 13º integral/rescisão devolve à provisão o que o 13º cheio debita de novo."""
+    """Adiantamento de 13º: no Ativo (Adiantamento de 13º) até o 13º integral, como na 9995; com baixa_prov (opção '1ª
+    parcela baixa a provisão'), baixa a provisão no mês da 1ª parcela e o desconto dele no 13º integral/rescisão
+    devolve à provisão o que o 13º cheio debita de novo."""
     if e13(d):
         return (["P_PROV_13"] if baixa_prov and not sem_provisao_13(d) else []) + ["ADIANT_13", "ADIANT_SAL"]
     if tem(d, "FERIAS"): return ["ADIANT_FER", "ADIANT_SAL"]
@@ -1721,14 +1723,14 @@ def alvo_dre_provento(d):
     return ["SALARIOS"], tem(d, *TERMOS_SALARIO)
 
 
-def classificar_provento(d, baixa_prov):
+def classificar_provento(d, baixa_prov, adiant_prov=False):
     L = passivo_secao(d)
     if tem(d, "LIQUIDO", "LIQ") and tem(d, "ANTERIOR"):
         return [], [], "Líquido da folha do mês anterior — rubrica em desuso, não integrar", True
     if tem(d, "ESTOURO", "TROCO", "ARRED*"):
         return ["ADIANT_SAL"], L, "Estouro/troco/arredondamento: crédito a receber do empregado", False
     if tem(d, "ADIANT*", "ADTO"):
-        alvo = alvo_adiant(d, baixa_prov)
+        alvo = alvo_adiant(d, baixa_prov and adiant_prov)
         if alvo[0] == "P_PROV_13":
             return alvo, L, "Adiantamento de 13º: baixa a provisão no mês da 1ª parcela (como o relatório de provisão)", False
         return alvo, L, "Adiantamento pago: Ativo × obrigação", False
@@ -1763,7 +1765,7 @@ def classificar_provento(d, baixa_prov):
     return dre, L, "", False
 
 
-def classificar_desconto(d, baixa_prov):
+def classificar_desconto(d, baixa_prov, adiant_prov=False):
     L = passivo_secao(d)
     def r(c, obs="", rev=False): return L, c, obs, rev
     if tem(d, "ESTOURO", "TROCO", "ARRED*"):
@@ -1786,7 +1788,7 @@ def classificar_desconto(d, baixa_prov):
     if tem(d, "IRRF", "IMPOSTO DE RENDA", "IR"): return r(["IRRF_REC"])
     if tem(d, "ISS", "ISSQN"): return r(["ISS_REC"], "ISS retido do autônomo", True)
     if tem(d, "ADIANT*", "ADTO", "FERIAS PAGAS") or d in ("VALE", "VALES", "DESC VALE"):
-        alvo = alvo_adiant(d, baixa_prov)
+        alvo = alvo_adiant(d, baixa_prov and adiant_prov)
         return r(alvo, "Desconto do adiantamento de 13º: devolve à provisão o que o 13º cheio debita de novo"
                  if alvo[0] == "P_PROV_13" else "Baixa do adiantamento")
     if tem(d, "ASSISTENCIAL", "ASSISTEN", "NEGOC*"): return r(["ASSIST_REC", "SIND_REC"])
@@ -1961,7 +1963,7 @@ def _retencao_confirmada(reg, alvo):
     return nat == nat_ret or not (nat in NAT_INFORMATIVAS or nat in (4050, 4051) or nat in NAT_REGRAS)
 
 
-def aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov):
+def aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov, adiant_prov=False):
     """Confere a conta indicada pela descrição com a natureza eSocial da rubrica (proventos e descontos).
     Natureza específica que diverge da descrição define a conta e manda para revisão. Retorna (deb, cred, obs, rev)."""
     if not reg or not reg.get("natureza") or tipo not in ("Provento", "Desconto") or not (deb or cred):
@@ -1976,7 +1978,7 @@ def aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov):
         novo = list(novo)
         if baixa_prov and novo[0] in ("FERIAS", "DECIMO") and not e_1_12_indenizado(d):
             novo = ["P_PROV_FER" if novo[0] == "FERIAS" else "P_PROV_13"] + novo
-        elif baixa_prov and novo[0] == "ADIANT_13" and not sem_provisao_13(d):
+        elif baixa_prov and adiant_prov and novo[0] == "ADIANT_13" and not sem_provisao_13(d):
             novo = ["P_PROV_13"] + novo
         if tipo == "Provento":
             return novo, (cred or passivo_secao(d)), msg, True
@@ -2216,6 +2218,10 @@ def tema_lancamento(tipo, d, alvo_deb, alvo_cred, dec=False) -> str:
         return "1ª PARCELA DO 13º (BAIXA DA PROVISÃO)" if adiant else "13º INTEGRAL (BAIXA DA PROVISÃO)"
     if dec and tipo == "Desconto" and alvo_cred == "P_PROV_13":
         return "DESCONTO 1ª PARCELA DO 13º (PROVISÃO)" if adiant else "DESCONTOS DO 13º INTEGRAL (PROVISÃO)"
+    if dec and tipo == "Provento" and alvo_deb == "ADIANT_13":
+        return "1ª PARCELA DO 13º (ADIANTAMENTO)"
+    if dec and tipo == "Desconto" and alvo_cred == "ADIANT_13":
+        return "DESCONTO 1ª PARCELA 13º (ADIANTAMENTO)"
     nome = tema_base(tipo, d, alvo_deb, alvo_cred, estouro, adiant)
     if dec and nome and "13" not in nome:
         return cortar(nome, LIM_DESC_EVENTO - 6) + " - 13º"
@@ -2393,7 +2399,7 @@ CFG_WIDGETS = (("historico", "w_hist"), ("baixa_prov", "w_baixa"), ("socio_adm",
                ("filantropica", "w_filant"), ("manter_exclusivas", "w_exclusivas"),
                ("partidas_multiplas", "w_multi"), ("liquidos", "w_liquidos"), ("leiaute", "w_leiaute"),
                ("inicio_tipo1", "w_inicio_t1"), ("formato", "w_formato"), ("decimo_direto", "w_13_direto"),
-               ("pagamento_banco", "w_banco"), ("conta_banco", "w_conta_banco"))
+               ("pagamento_banco", "w_banco"), ("conta_banco", "w_conta_banco"), ("adiant13_provisao", "w_adiant13_prov"))
 
 
 def aplicar_config(dados: bytes):
@@ -2993,7 +2999,7 @@ for k, v in (("w_hist", ""), ("w_baixa", True), ("w_socio", True), ("w_bloq", ""
              ("w_compl", COMPLEMENTO_PADRAO), ("w_mesma_resc", True), ("w_mesma_fer", True), ("w_formato", FORMATO_GRUPO),
              ("w_filant", False), ("w_exclusivas", True), ("w_leiaute", ""), ("w_cod", ""),
              ("w_forcar", False), ("w_multi", False), ("w_liquidos", LIQUIDOS_PADRAO), ("w_modo", MODO_PEND),
-             ("w_13_direto", True), ("w_banco", False), ("w_conta_banco", "")):
+             ("w_13_direto", True), ("w_banco", False), ("w_conta_banco", ""), ("w_adiant13_prov", False)):
     st.session_state.setdefault(k, v)
 
 with st.sidebar:
@@ -3136,11 +3142,18 @@ with st.sidebar:
     baixa_prov = st.checkbox("Baixar férias/13º pagos contra a provisão", key="w_baixa",
                              help="Mantenha marcado quando a empresa integra a Provisão de Férias/13º (Tipos 5 e 6), "
                                   "como a Domínio contabiliza na prática: férias, 13º e o FGTS/INSS sobre eles, pagos "
-                                  "no cálculo, debitam a provisão. O adiantamento de 13º baixa a provisão no mês da "
-                                  "1ª parcela, como o relatório de provisão, e o desconto dele no 13º integral devolve "
-                                  "à provisão o que o 13º cheio debita de novo. O item 'Valor Estorno Provisão' é o ajuste do saldo "
+                                  "no cálculo, debitam a provisão (o 13º integral pelo valor cheio). O item 'Valor Estorno "
+                                  "Provisão' é o ajuste do saldo "
                                   "da provisão, não a baixa das férias pagas. Desmarque só se a empresa não provisiona.")
     socio_adm = st.checkbox("Pró-labore e encargos do sócio sempre em Despesas Administrativas", key="w_socio")
+    adiant13_prov = st.checkbox("1ª parcela do 13º baixa a provisão em novembro", key="w_adiant13_prov",
+                                disabled=not baixa_prov,
+                                help="Desmarcado (padrão, como na 9995): a 1ª parcela fica no Ativo, em Adiantamento de 13º, "
+                                     "e a provisão é baixada uma vez, em dezembro, pelo 13º integral; o desconto da 1ª "
+                                     "parcela zera o Adiantamento de 13º. Marcado: a 1ª parcela baixa a provisão no mês "
+                                     "em que é paga, como o relatório de provisão com 'Descontar 13º pago no mês', e o "
+                                     "desconto dela no 13º integral devolve à provisão o que o 13º cheio debita de novo.")
+    adiant13_prov = adiant13_prov and baixa_prov
 
     with st.expander("Opções avançadas"):
         bloq_extra = st.text_input("Contas extras de colaborador (reduzidos, separados por vírgula)", key="w_bloq",
@@ -3421,10 +3434,10 @@ for it in itens:
                 obs = f"Rubrica de FGTS cadastrada como {tipo_cad} — tratada como informativa | {obs}"
                 rev = True
         elif tipo == "Desconto":
-            deb, cred, obs, rev = classificar_desconto(d, baixa_prov)
+            deb, cred, obs, rev = classificar_desconto(d, baixa_prov, adiant13_prov)
         else:
-            deb, cred, obs, rev = classificar_provento(d, baixa_prov)
-        deb, cred, obs, rev = aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov)
+            deb, cred, obs, rev = classificar_provento(d, baixa_prov, adiant13_prov)
+        deb, cred, obs, rev = aplicar_natureza(reg, tipo, d, deb, cred, obs, rev, baixa_prov, adiant13_prov)
         deb, cred, liq = ajustar_passivo(tipo, d, sec, reg, deb, cred, proprios, dec_direto)
         if "Rescisão" in proprios and tipo == "Desconto" and cred[:1] == ["RESC_PAGAR"]:
             deb, cred, rev = [], [], False
@@ -4035,6 +4048,7 @@ cfg_out = {
     "partidas_multiplas": modo_multi, "liquidos": liquidos_sel, "filantropica": filant, "leiaute": leiaute_num,
     "inicio_tipo1": int(inicio_t1), "formato": formato, "decimo_direto": bool(st.session_state.get("w_13_direto")),
     "pagamento_banco": bool(st.session_state.get("w_banco")), "conta_banco": conta_banco,
+    "adiant13_provisao": adiant13_prov,
     "colunas": {k: v for k, v in sel.items() if v and v != "(nenhuma)"},
 }
 if modo_cad:
